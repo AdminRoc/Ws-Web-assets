@@ -76,9 +76,9 @@ jobs:
 
           git clone --quiet --depth=1 --filter=blob:none https://github.com/AdminRoc/Ws-Web.git _ws_web
           git clone --quiet --depth=1 --filter=blob:none https://github.com/AdminRoc/Ws-Web-core.git _private
-          git -C _private fetch --quiet --depth=1 origin 93a27f32751bb195182bf01065ceb0af1b3732fc
+          git -C _private fetch --quiet --depth=1 origin 3b3845f66a6e68442525ac209fe0c6b97f1f4cd9
           git -C _private checkout --quiet --detach FETCH_HEAD
-          test "$(git -C _private rev-parse HEAD)" = 93a27f32751bb195182bf01065ceb0af1b3732fc
+          test "$(git -C _private rev-parse HEAD)" = 3b3845f66a6e68442525ac209fe0c6b97f1f4cd9
 
           python3 -m unittest discover -s _private/tests -p 'test_build_*.py' -v
           curl --fail --show-error --location --retry 3 --retry-all-errors \

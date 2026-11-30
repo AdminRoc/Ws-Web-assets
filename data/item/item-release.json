@@ -61,28 +61,28 @@
     },
     "auction-weapons-riven": {
       "path": "data/item/auction-dicts/auction-weapons-riven.json",
-      "sha256": "7021ceb80f2561eb0933a99a9f8d37245334e799c13f9bff6a305d961a728a9f",
+      "sha256": "7dd41587658a6d80cddbcd57f3846b4891631ff84accd5934a77a0b7b3994c32",
       "bytes": 244600,
       "delivery": "raw-only",
       "kv_key": "auction_weapons_riven_json"
     },
     "auction-attrs-riven": {
       "path": "data/item/auction-dicts/auction-attrs-riven.json",
-      "sha256": "4218b3bad0fc7bfa662ba5c91efa85010dd4bfe8d1c31b6f08c2ebcbc4d8aff0",
+      "sha256": "f4426f24b9d68210147158ee8ffdf99b273dc6abe69a4015ded77b1b4458fdfd",
       "bytes": 21429,
       "delivery": "raw-only",
       "kv_key": "auction_attrs_riven_json"
     },
     "auction-weapons-lich": {
       "path": "data/item/auction-dicts/auction-weapons-lich.json",
-      "sha256": "81600a5f37a92cf0497a91a8aa2a4754455814f44531e893032bad7eda7c835c",
+      "sha256": "68b245f78f7fd35287459d62abeca63fc07342a14a2da99c159b6a73030ce698",
       "bytes": 11923,
       "delivery": "raw-only",
       "kv_key": "auction_weapons_lich_json"
     },
     "auction-weapons-sister": {
       "path": "data/item/auction-dicts/auction-weapons-sister.json",
-      "sha256": "f03831ce8e7e64f3620c549770b5dd42e9f1c2091a2efdfc1bd5efb50bb4c1f5",
+      "sha256": "61e2384761f4dca2a5fb2da267485bb33c621f4d78642b607b333a6c16909e5e",
       "bytes": 7742,
       "delivery": "raw-only",
       "kv_key": "auction_weapons_sister_json"
@@ -95,5 +95,5 @@
       "kv_key": "manifest_json"
     }
   },
-  "release_id": "61e931df9592deba38506c30aa80060cd4255c85"
+  "release_id": "eccaf92c847a326ed1dcba90a3d7b6bbad6f7d2b"
 }

@@ -51,11 +51,19 @@ class ItemPointerTests(unittest.TestCase):
         self.assertEqual(MODULE.immutable_identity(newer), MODULE.immutable_identity(older))
 
     @mock.patch.object(MODULE.time, "sleep")
-    def test_readback_accepts_same_immutable_release(self, _sleep):
-        expected = {"release_id": "same", "generation": "new"}
-        actual = {"release_id": "same", "generation": "old"}
+    def test_readback_accepts_the_same_snapshot_with_provider_timestamp(self, _sleep):
+        expected = {"release_id": "same", "generation": "new", "snapshot": {"slot": "b"}}
+        actual = dict(expected, snapshot={"slot": "b", "switched_at": "2026-11-30T00:00:00Z"})
         with mock.patch.object(MODULE, "current_pointer", return_value=actual):
             MODULE.verify_pointer_after_write(expected, attempts=1, delay=0)
+
+    @mock.patch.object(MODULE.time, "sleep")
+    def test_readback_rejects_the_same_release_with_an_old_generation_or_slot(self, _sleep):
+        expected = {"release_id": "same", "generation": "new", "snapshot": {"slot": "b"}}
+        for actual in (dict(expected, generation="old"), dict(expected, snapshot={"slot": "a"})):
+            with self.subTest(actual=actual), mock.patch.object(MODULE, "current_pointer", return_value=actual):
+                with self.assertRaisesRegex(SystemExit, "pointer readback mismatch"):
+                    MODULE.verify_pointer_after_write(expected, attempts=1, delay=0)
 
     @mock.patch.object(MODULE.time, "sleep")
     def test_readback_waits_for_exact_expected_value(self, _sleep):

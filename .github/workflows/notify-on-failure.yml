@@ -42,7 +42,7 @@ jobs:
               `- 分支：${run.head_branch}\n` +
               `- 提交：${run.head_sha}\n` +
               `- 时间：${run.updated_at}\n\n` +
-              `请查看运行日志定位原因；修复后可在 Actions 页面手动 Re-run，确认通过后关闭本 Issue。`;
+              `请查看运行日志定位原因。若只是暂时故障，可在 Actions 页面 Re-run；若已推送代码修复，请用新提交发起一次运行。确认通过后关闭本 Issue。`;
             // 同名 open issue 已存在则追加评论，否则新建——避免每次失败都堆一个新 Issue。
             const existing = await github.rest.issues.listForRepo({
               owner: context.repo.owner, repo: context.repo.repo,

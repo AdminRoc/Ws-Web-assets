@@ -74,40 +74,8 @@ jobs:
         env:
           ITEM_SITE_ROOT: https://item.wfspeed.run
         run: |
-          python3 - <<'PY'
-          import re
-          from urllib.parse import urljoin, urlparse
-          from urllib.request import urlopen
-          import os
-
-          root = os.environ['ITEM_SITE_ROOT'].rstrip('/') + '/'
-          pattern = re.compile(
-              r'<script\b[^>]*\bsrc=["\']([^"\']*js/item-release-loader\.js[^"\']*)["\']',
-              re.IGNORECASE,
-          )
-          script_urls = []
-          for page in ('index.html', 'item.html'):
-              with urlopen(urljoin(root, page), timeout=45) as response:
-                  body = response.read().decode('utf-8', errors='replace')
-              matches = pattern.findall(body)
-              if len(matches) != 1:
-                  raise SystemExit(f'{page} must load exactly one item release loader; refusing publication')
-              script_urls.append(urljoin(root, matches[0]))
-
-          if script_urls[0] != script_urls[1]:
-              raise SystemExit('Item pages reference different loader revisions; refusing publication')
-          parsed = urlparse(script_urls[0])
-          if parsed.scheme != 'https' or parsed.netloc != urlparse(root).netloc:
-              raise SystemExit('Item release loader must be served by the item site; refusing publication')
-          with urlopen(script_urls[0], timeout=45) as response:
-              loader = response.read().decode('utf-8', errors='replace')
-          for guard in ('release artifact hash mismatch', 'verified release hash unavailable', 'item_release_meta'):
-              if guard not in loader:
-                  raise SystemExit(f'Production loader lacks required guard {guard!r}; refusing publication')
-          if re.search(r'IT_CDN\s*\+\s*encodeURIComponent\(\s*artifact\.(?:key|kv_key)', loader):
-              raise SystemExit('Production item loader still reads per-artifact KV values; refusing raw-only publication')
-          print('Both deployed item pages use the same hash- and release-guarded loader.')
-          PY
+          python3 -B .github/tests/test_verify_item_consumer_loader.py
+          python3 .github/scripts/verify_item_consumer_loader.py
 
       - name: Commit complete public fallback mirror
         id: mirror
@@ -115,7 +83,7 @@ jobs:
           set -euo pipefail
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
-          git add data/item/ item-artifact-contract.json tools/sync_item_artifacts.py tools/validate_item_artifacts.py docs/item-data-release.md edgeone.json .gitignore
+          git add -- data/item/
           if git diff --staged --quiet; then
             echo "changed=false" >> "$GITHUB_OUTPUT"
             exit 0

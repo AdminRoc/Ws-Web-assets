@@ -40,8 +40,8 @@
     },
     "wiki-icon-harvest": {
       "path": "data/item/wiki-icon-harvest.json",
-      "sha256": "cc6c9772f30d28b00f6eb253aa8421b871c721d6e10a8af18bc50f4838b63739",
-      "bytes": 53142,
+      "sha256": "cae91b9a0a5fc5ae5e9a3d6871e92f9463eabc1cabcc7cfc503d0edf9d2b6692",
+      "bytes": 64328,
       "delivery": "raw-only",
       "kv_key": "wiki_icon_harvest_json"
     },
@@ -95,5 +95,5 @@
       "kv_key": "manifest_json"
     }
   },
-  "release_id": "d637193dff04702aa320d7ab78b7d96a6ad94369"
+  "release_id": "f076398bd4bef96ec30056986020debdc6632a43"
 }

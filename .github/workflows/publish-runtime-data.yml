@@ -242,4 +242,4 @@ jobs:
         if: steps.target.outputs.target == 'all' || steps.target.outputs.target == 'translations'
         env:
           ITEM_NAMES_PATH: ${{ steps.target.outputs.item_names_path }}
-        run: python3 tools/validate_runtime_data.py --target all --core-root .runtime-core --item-names "$ITEM_NAMES_PATH" --verify-eelog-release
+        run: python3 tools/validate_runtime_data.py --target translations --core-root .runtime-core --item-names "$ITEM_NAMES_PATH" --verify-eelog-release

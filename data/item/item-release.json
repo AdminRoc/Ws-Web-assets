@@ -54,8 +54,8 @@
     },
     "pinyin-map": {
       "path": "data/item/pinyin-map.json",
-      "sha256": "ab69d78cd38ab0ce611e57d28308f17d8ea4c3545f89d9628e7e34027176f919",
-      "bytes": 28904,
+      "sha256": "d03d5fc3a435173eaffaeaf8b7eb0c883fb46a12511f3b47975a4f74ad9ab1ff",
+      "bytes": 28889,
       "delivery": "raw-only",
       "kv_key": "pinyin_map_json"
     },
@@ -95,5 +95,5 @@
       "kv_key": "manifest_json"
     }
   },
-  "release_id": "f076398bd4bef96ec30056986020debdc6632a43"
+  "release_id": "60bf2a5dc31e1004ffab68a9ace7456ac8b67dd8"
 }

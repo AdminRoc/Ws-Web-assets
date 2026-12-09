@@ -1,0 +1,106 @@
+{
+  "schemaVersion": 2,
+  "evidence": {
+    "patchNotes": "https://www.warframe.com/en/patch-notes/pc/45-0-0",
+    "officialDropTable": "https://warframe-web-assets.nyc3.cdn.digitaloceanspaces.com/uploads/cms/hnfvc0o3jnfvc873njb03enrf56.html",
+    "officialDropTableSha256": "22d20f96e294b18b761f6f84d0fca21d6dd8737e0b440898235b9c34d0c09918",
+    "previousWsWebCommit": "a93d5ea491301527333be7e145a2d78a59b2b341",
+    "review": [
+      "17 Lavos Prime / Cedo Prime / Dual Zoren Prime rotation relics leave current drops: 34 item keys, 2231 exact previous source rows. Their relic opening rewards and inventory/history remain.",
+      "22 Eris -> Eris Mortem source labels, including Event labels: 458 rows with unchanged item, rotation, probability, rarity and multiplicity.",
+      "Axi C13 Relic leaves two Plague Star stage sources; Kuva Bailiff's revised mod pool no longer drops Pressure Point and adds Evasive Recovery."
+    ]
+  },
+  "reviewedRemovals": [
+    {
+      "item": "Axi S21 Relic",
+      "section": "Cetus Bounty Rewards",
+      "source": "Final Stage",
+      "rotation": ""
+    },
+    {
+      "item": "Axi S21 Relic",
+      "section": "Cetus Bounty Rewards",
+      "source": "Level 15 - 25 Plague Star",
+      "rotation": "Rotation A · Stage 4 of 5"
+    },
+    {
+      "item": "Axi C13 Relic",
+      "section": "Cetus Bounty Rewards",
+      "source": "Final Stage",
+      "rotation": ""
+    },
+    {
+      "item": "Axi C13 Relic",
+      "section": "Cetus Bounty Rewards",
+      "source": "Level 15 - 25 Plague Star",
+      "rotation": "Rotation A · Stage 4 of 5"
+    },
+    {
+      "item": "Pressure Point",
+      "section": "Mod Drops by Source",
+      "source": "Kuva Bailiff",
+      "rotation": ""
+    }
+  ],
+  "reviewedItemRemovals": [
+    {"item": "Axi A21 Relic", "sourceCount": 87, "sourceRowsSha256": "b2cc6d3a918b7e43724a304af2d14af7b08c77197457001482007d3d6ba77b13"},
+    {"item": "Axi A21 Relic (Radiant)", "sourceCount": 2, "sourceRowsSha256": "968634bdcbaa49648624593ec4038824823a9e07dd1dc1d90bd22182ac404503"},
+    {"item": "Axi A22 Relic", "sourceCount": 81, "sourceRowsSha256": "e924064d38b1304745422f815336aec0b86f9eaffbad755d138f7855e869024f"},
+    {"item": "Axi A22 Relic (Radiant)", "sourceCount": 2, "sourceRowsSha256": "968634bdcbaa49648624593ec4038824823a9e07dd1dc1d90bd22182ac404503"},
+    {"item": "Axi D6 Relic", "sourceCount": 84, "sourceRowsSha256": "a341309b08225ac6234fc0249b5a86703b7e6e1f482ccab2702ce8e02dcfbd20"},
+    {"item": "Axi D6 Relic (Radiant)", "sourceCount": 2, "sourceRowsSha256": "968634bdcbaa49648624593ec4038824823a9e07dd1dc1d90bd22182ac404503"},
+    {"item": "Axi P10 Relic", "sourceCount": 76, "sourceRowsSha256": "8b3497c524064d8766ced11792457fd082dcaa5e85b2a7cc51a394914f5ca83d"},
+    {"item": "Axi P10 Relic (Radiant)", "sourceCount": 2, "sourceRowsSha256": "968634bdcbaa49648624593ec4038824823a9e07dd1dc1d90bd22182ac404503"},
+    {"item": "Axi S21 Relic", "sourceCount": 85, "sourceRowsSha256": "116ba1c5e7732cebd18161f03cfdad02b4c8f34523defd5ebfa9770c52c942d6"},
+    {"item": "Axi S21 Relic (Radiant)", "sourceCount": 3, "sourceRowsSha256": "e505e8bbd778f19e0c29e8b1cb3ce478570064b02cf53689c2154223e7af7973"},
+    {"item": "Lith A13 Relic", "sourceCount": 113, "sourceRowsSha256": "d748f76f2ddf7776aac3786c27934abb70be4e0e695a2ac32fc521639a19994f"},
+    {"item": "Lith A13 Relic (Radiant)", "sourceCount": 4, "sourceRowsSha256": "2b706d0d643a62a40d127996ce35aae114841efed922bedee7c4620797be4bc7"},
+    {"item": "Lith C15 Relic", "sourceCount": 111, "sourceRowsSha256": "8e0a529b1dec9425217b1dc57014cfd490826273eee2320c4ba6b8a972815a3d"},
+    {"item": "Lith C15 Relic (Radiant)", "sourceCount": 4, "sourceRowsSha256": "182067a836a2db918d07845e741673d1b2bfca93e1ced6439d154587630209e5"},
+    {"item": "Lith G14 Relic", "sourceCount": 110, "sourceRowsSha256": "33366298817701b33f4b2542f2483fe70955c4730da4f17892fb8849c0d2ac5b"},
+    {"item": "Lith G14 Relic (Radiant)", "sourceCount": 3, "sourceRowsSha256": "53c9a7b4818273c1d650295ed1a2293b2e46aa45e16147348cb89f85c2f25c33"},
+    {"item": "Lith L8 Relic", "sourceCount": 110, "sourceRowsSha256": "2e286b46f8c978f0eed604eecaedea4236cbb1dd10276b7622f4d15560c9f065"},
+    {"item": "Lith L8 Relic (Radiant)", "sourceCount": 4, "sourceRowsSha256": "182067a836a2db918d07845e741673d1b2bfca93e1ced6439d154587630209e5"},
+    {"item": "Lith V11 Relic", "sourceCount": 110, "sourceRowsSha256": "3f09cbfaffa00d43247fb3c5f864c4601e01e44c44c47e753db5aeed219b9211"},
+    {"item": "Lith V11 Relic (Radiant)", "sourceCount": 3, "sourceRowsSha256": "53c9a7b4818273c1d650295ed1a2293b2e46aa45e16147348cb89f85c2f25c33"},
+    {"item": "Meso C11 Relic", "sourceCount": 182, "sourceRowsSha256": "50784753f617487703c6d5c0d984377a0e0d5c469ac8fe29cd5b80cfee42f8d0"},
+    {"item": "Meso C11 Relic (Radiant)", "sourceCount": 2, "sourceRowsSha256": "0338d015ee7446406219cbc072ccee34521a06119b7181ad5b936985a41f4cca"},
+    {"item": "Meso D8 Relic", "sourceCount": 183, "sourceRowsSha256": "d044f82ab9898deb92a4bc3346de82648f8d11a97fad705db9a678c7951bf0f3"},
+    {"item": "Meso D8 Relic (Radiant)", "sourceCount": 4, "sourceRowsSha256": "9d38122bb615887f1b736c338bb1575f645fe7469b170ba53e02be4cd48ea862"},
+    {"item": "Meso D9 Relic", "sourceCount": 172, "sourceRowsSha256": "38d6420a59ee2d3ab0d52a99cab8e11a9e0817c66ead9c8965b071f5e0c0934e"},
+    {"item": "Meso D9 Relic (Radiant)", "sourceCount": 3, "sourceRowsSha256": "87ee44bd8cefc6dcfce6dbf4dc03520ac2f71d365f0c2cbfd3af1d8ff43cdc19"},
+    {"item": "Meso V17 Relic", "sourceCount": 184, "sourceRowsSha256": "41a7ae84fb9eff9a0b842e1f95a3de1b4614d95f82da220978ccc7085c0d906f"},
+    {"item": "Meso V17 Relic (Radiant)", "sourceCount": 3, "sourceRowsSha256": "243d05ed20d58406d19d1e5fd00fcc4ff2987dd6009c9fb0fc8cfb75fd2ac803"},
+    {"item": "Neo A16 Relic", "sourceCount": 176, "sourceRowsSha256": "1e010d3bb9aa7eddf67a1e8ea3a948154a10124a323c5d3f8300d8a2f36e5e4f"},
+    {"item": "Neo A16 Relic (Radiant)", "sourceCount": 3, "sourceRowsSha256": "a7515a2e1e2aeb13a136c77837ae17c478c83d9accf18c2f6a14e4112f920066"},
+    {"item": "Neo C11 Relic", "sourceCount": 161, "sourceRowsSha256": "d7108f8aa21bb8563711690db31b35c841c903a2bfd2ea1cab7197d5cee00165"},
+    {"item": "Neo C11 Relic (Radiant)", "sourceCount": 2, "sourceRowsSha256": "b483ecb3392525bb029f0bd9c7e7aeca1838e37d9622e0b23b0e5e8736c42853"},
+    {"item": "Neo V13 Relic", "sourceCount": 158, "sourceRowsSha256": "4ff0746a4419de851916237994d3d214bbfc77152ad87452c969bb79479ce12a"},
+    {"item": "Neo V13 Relic (Radiant)", "sourceCount": 2, "sourceRowsSha256": "e811f8d25dc52513585e6867251f62b542d3ce4749d6d629fc0108cfb95047be"}
+  ],
+  "reviewedSourceRenames": [
+    {"section": "Missions", "from": "Eris/Akkad (Defense)", "to": "Eris Mortem/Akkad (Defense)"},
+    {"section": "Missions", "from": "Eris/Brugia (Rescue)", "to": "Eris Mortem/Brugia (Rescue)"},
+    {"section": "Missions", "from": "Eris/Isos (Capture)", "to": "Eris Mortem/Isos (Capture)"},
+    {"section": "Missions", "from": "Eris/Kala-Azar (Defense)", "to": "Eris Mortem/Kala-Azar (Defense)"},
+    {"section": "Missions", "from": "Eris/Naeglar (Caches)", "to": "Eris Mortem/Naeglar (Caches)"},
+    {"section": "Missions", "from": "Eris/Nimus (Survival)", "to": "Eris Mortem/Nimus (Survival)"},
+    {"section": "Missions", "from": "Eris/Oestrus (Infested Salvage)", "to": "Eris Mortem/Oestrus (Infested Salvage)"},
+    {"section": "Missions", "from": "Eris/Xini (Interception)", "to": "Eris Mortem/Xini (Interception)"},
+    {"section": "Missions", "from": "Eris/Zabala (Survival)", "to": "Eris Mortem/Zabala (Survival)"},
+    {"section": "Missions", "from": "Event: Eris/Candiru (Caches)", "to": "Event: Eris Mortem/Candiru (Caches)"},
+    {"section": "Missions", "from": "Event: Eris/Cosis (Capture)", "to": "Event: Eris Mortem/Cosis (Capture)"},
+    {"section": "Missions", "from": "Event: Eris/Cyath (Spy)", "to": "Event: Eris Mortem/Cyath (Spy)"},
+    {"section": "Missions", "from": "Event: Eris/Gnathos (Spy)", "to": "Event: Eris Mortem/Gnathos (Spy)"},
+    {"section": "Missions", "from": "Event: Eris/Hymeno (Survival)", "to": "Event: Eris Mortem/Hymeno (Survival)"},
+    {"section": "Missions", "from": "Event: Eris/Ixodes (Defense)", "to": "Event: Eris Mortem/Ixodes (Defense)"},
+    {"section": "Missions", "from": "Event: Eris/Lepis (Caches)", "to": "Event: Eris Mortem/Lepis (Caches)"},
+    {"section": "Missions", "from": "Event: Eris/Phalan (Interception)", "to": "Event: Eris Mortem/Phalan (Interception)"},
+    {"section": "Missions", "from": "Event: Eris/Psoro (Caches)", "to": "Event: Eris Mortem/Psoro (Caches)"},
+    {"section": "Missions", "from": "Event: Eris/Ranova (Rescue)", "to": "Event: Eris Mortem/Ranova (Rescue)"},
+    {"section": "Missions", "from": "Event: Eris/Sparga (Rescue)", "to": "Event: Eris Mortem/Sparga (Rescue)"},
+    {"section": "Missions", "from": "Event: Eris/Sporid (Interception)", "to": "Event: Eris Mortem/Sporid (Interception)"},
+    {"section": "Missions", "from": "Event: Eris/Viver (Caches)", "to": "Event: Eris Mortem/Viver (Caches)"}
+  ]
+}

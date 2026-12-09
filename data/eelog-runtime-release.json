@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "assetsRevision": "3bc3807ae745e7910aaab814f2e6b17f40f98a08",
+  "assetsRevision": "5f6a43424e42a55a10ea9eb3450583b6e0646165",
   "artifacts": {
     "translationsScript": {
       "path": "js/wf-translations.js",
@@ -9,8 +9,8 @@
     },
     "i18nJson": {
       "path": "data/i18n/wf-i18n.json",
-      "sha256": "4959a3c654cd8f2a7869e6adc8c5903e4f68b3fe859b76b9d53daf140684f659",
-      "bytes": 528610
+      "sha256": "b4c446e94ccd5d68320104271c050a656e30391da93b64aafaf5b6e15cbbf0db",
+      "bytes": 528790
     }
   }
 }

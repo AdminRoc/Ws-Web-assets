@@ -12,8 +12,8 @@
     },
     "drops-index": {
       "path": "data/item/drops-index.json",
-      "sha256": "32345ba7325c7d7a754c0fca9cf24cdb59216da885dbc661c8d048fa03339e3f",
-      "bytes": 5059885,
+      "sha256": "4b07c06b408eba2afe8b70ffc4158889102b4a542d37e6ba8633d8da997f4286",
+      "bytes": 5152109,
       "delivery": "raw-only",
       "kv_key": null
     },
@@ -47,8 +47,8 @@
     },
     "item-i18n-harvest": {
       "path": "data/item/item-i18n-harvest.json",
-      "sha256": "4122bf0e378774f692f7a4a6ea2fabd1d6d593ee229facedf86a82dbfbfb9740",
-      "bytes": 226169,
+      "sha256": "d85502b8bbae477291ab24f1efe33b32348c043a7d010a2d11f45d767a935659",
+      "bytes": 230127,
       "delivery": "raw-only",
       "kv_key": "item_i18n_harvest_json"
     },
@@ -95,5 +95,5 @@
       "kv_key": "manifest_json"
     }
   },
-  "release_id": "3f199dbae6c394fc51bed42b2be9dc9d4d797df8"
+  "release_id": "53884653013f859acb69755587c90b815c4f5e37"
 }

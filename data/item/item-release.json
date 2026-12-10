@@ -12,8 +12,8 @@
     },
     "drops-index": {
       "path": "data/item/drops-index.json",
-      "sha256": "cfbd28e2448270750a93c16bab97295bbd68e2c4410ddb2d4918cf772d3082ff",
-      "bytes": 4995681,
+      "sha256": "32345ba7325c7d7a754c0fca9cf24cdb59216da885dbc661c8d048fa03339e3f",
+      "bytes": 5059885,
       "delivery": "raw-only",
       "kv_key": null
     },
@@ -89,11 +89,11 @@
     },
     "icon-manifest": {
       "path": "manifest.json",
-      "sha256": "0718a58dbe1ff9cba8cc2b365966d33855b7c42c71452f95cccb4b4b17d7c22a",
-      "bytes": 221959,
+      "sha256": "945b1ca0373bd28176bfb566888757311cb8b3b8ca658c1af0e51394e3a666a7",
+      "bytes": 222925,
       "delivery": "raw-only",
       "kv_key": "manifest_json"
     }
   },
-  "release_id": "b710387aad6a0208a9207092f9120a444d129157"
+  "release_id": "3f199dbae6c394fc51bed42b2be9dc9d4d797df8"
 }

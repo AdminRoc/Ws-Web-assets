@@ -65,6 +65,9 @@ jobs:
           path: _source
           fetch-depth: 1
 
+      - name: Test active-slot verification and inactive-slot recovery
+        run: python3 -B -m unittest discover -s tests -p test_publish_item_release_pointer.py
+
       - name: Mirror and validate declared plaintext artifacts
         run: |
           python3 tools/sync_item_artifacts.py --source-root _source

@@ -1,8 +1,12 @@
+import base64
 import importlib.util
+import json
 import pathlib
 import socket
+import tempfile
 import unittest
 import urllib.error
+from urllib.parse import parse_qs, urlsplit
 from unittest import mock
 
 
@@ -86,6 +90,121 @@ class ItemPointerTests(unittest.TestCase):
         with self.assertRaises(urllib.error.HTTPError):
             MODULE.get("https://example.test", attempts=4, delay=0)
         urlopen.assert_called_once()
+
+
+    @mock.patch.object(MODULE.time, "sleep")
+    def test_only_confirmed_same_release_damage_allows_restaging(self, _sleep):
+        raw = b"complete git bytes"
+        payloads = {"wm-items.json": raw}
+        active = {
+            "assets_revision": "a" * 40, "generation": "1",
+            "snapshot": {"slot": "a", "files": {
+                "wm-items.json": {"start": 21, "count": 1, "sha256": MODULE.sha(raw)}
+            }},
+        }
+        missing = urllib.error.HTTPError("https://example.test", 404, "missing", {}, None)
+        for response in (raw, missing, b"broken bytes", urllib.error.URLError("network")):
+            with self.subTest(response=type(response)):
+                with mock.patch.object(MODULE, "snapshot_file", side_effect=[
+                    response, response
+                ]), mock.patch.object(MODULE, "current_pointer", return_value=active):
+                    if isinstance(response, urllib.error.URLError) and response is not missing:
+                        with self.assertRaises(urllib.error.URLError):
+                            MODULE.current_snapshot_healthy(active, payloads)
+                    else:
+                        self.assertEqual(MODULE.current_snapshot_healthy(active, payloads), response == raw)
+
+        with mock.patch.object(MODULE, "snapshot_file", side_effect=[missing, missing]), mock.patch.object(
+            MODULE, "current_pointer", return_value=dict(active, generation="2")
+        ):
+            with self.assertRaisesRegex(SystemExit, "pointer changed"):
+                MODULE.current_snapshot_healthy(active, payloads)
+
+    @mock.patch.object(MODULE.time, "sleep")
+    def test_known_damage_must_persist_before_any_repair(self, _sleep):
+        raw = b"complete git bytes"
+        active = {"assets_revision": "a" * 40, "snapshot": {"slot": "a", "files": {
+            "wm-items.json": {"start": 21, "count": 1, "sha256": MODULE.sha(raw)}
+        }}}
+        missing = urllib.error.HTTPError("https://example.test", 404, "missing", {}, None)
+        with mock.patch.object(MODULE, "snapshot_file", side_effect=[missing, raw]), mock.patch.object(
+            MODULE, "current_pointer", return_value=active
+        ):
+            self.assertTrue(MODULE.current_snapshot_healthy(active, {"wm-items.json": raw}))
+
+
+    def test_actual_publisher_rebuilds_a_missing_file_without_writing_the_active_slot(self):
+        for fail_readback in (False, True):
+            with self.subTest(fail_readback=fail_readback), tempfile.TemporaryDirectory() as folder:
+                raw = b"x" * MODULE.CHUNK_BYTES + b"tail"
+                new, old = "b" * 40, "a" * 40
+                release = {
+                    "schema_version": 1, "source_repository": "Ws-Web",
+                    "assets_release_path": MODULE.RELEASE_PATH, "release_id": "c" * 40,
+                    "artifacts": {"wm-items": {"path": "data/item/wm-items.json",
+                                               "bytes": len(raw), "sha256": MODULE.sha(raw)}},
+                }
+                release_raw = json.dumps(release).encode()
+                active = dict(release, assets_revision=old, generation="1", snapshot={"slot": "a", "files": {
+                    "item-release.json": {"start": 0, "count": 1, "sha256": MODULE.sha(release_raw)},
+                    "wm-items.json": {"start": 21, "count": 2, "sha256": MODULE.sha(raw)},
+                }})
+                observed = active
+                chunks = {("a", 0): release_raw, ("a", 22): b"tail"}
+                writes = []
+                verified_catalog = False
+                root = pathlib.Path(folder)
+                descriptor = root / MODULE.RELEASE_PATH
+                descriptor.parent.mkdir(parents=True)
+                descriptor.write_bytes(release_raw)
+
+                def open_request(request, **kwargs):
+                    nonlocal observed, verified_catalog
+                    url = urlsplit(request.full_url)
+                    if url.netloc == "raw.githubusercontent.com":
+                        return Response(release_raw if url.path.endswith("/item-release.json") else raw)
+                    if url.path == "/api/kv":
+                        return Response(json.dumps(observed).encode())
+                    if url.path == "/api/update-kv":
+                        self.assertTrue(verified_catalog)
+                        observed = json.loads(json.loads(request.data)["value"])
+                        self.assertEqual(observed["snapshot"]["slot"], "b")
+                        self.assertEqual(observed["assets_revision"], new)
+                        self.assertEqual(observed["release_id"], active["release_id"])
+                        writes.append("pointer")
+                        return Response()
+                    query = parse_qs(url.query)
+                    slot = query["slot"][0]
+                    start, count = int(query["start"][0]), int(query["count"][0])
+                    if request.get_method() == "POST":
+                        self.assertEqual(slot, "b")
+                        chunks[slot, start] = base64.b64decode(request.data, validate=True)
+                        writes.append("chunk")
+                        return Response()
+                    found = [chunks.get((slot, index)) for index in range(start, start + count)]
+                    if any(part is None for part in found) or (fail_readback and slot == "b" and count == 2):
+                        raise urllib.error.HTTPError(request.full_url, 404, "missing", {}, None)
+                    payload = b"".join(found)
+                    if slot == "b" and count == 2:
+                        verified_catalog = payload == raw
+                    return Response(payload)
+
+                with (mock.patch.object(MODULE, "ROOT", root),
+                      mock.patch.object(MODULE.subprocess, "check_output", return_value=new),
+                      mock.patch.object(MODULE, "verify_remote_head"),
+                      mock.patch.object(MODULE.urllib.request, "urlopen", side_effect=open_request),
+                      mock.patch.object(MODULE.time, "sleep"),
+                      mock.patch.dict(MODULE.os.environ, {"GITHUB_RUN_ID": "2", "KV_WRITE_TOKEN": "fixture"})):
+                    if fail_readback:
+                        with self.assertRaisesRegex(SystemExit, "snapshot readback mismatch"):
+                            MODULE.main()
+                    else:
+                        MODULE.main()
+                self.assertIn("chunk", writes)
+                self.assertEqual("pointer" in writes, not fail_readback)
+                self.assertEqual(observed["generation"], "1" if fail_readback else "2")
+                self.assertEqual({key: val for key, val in chunks.items() if key[0] == "a"},
+                                 {("a", 0): release_raw, ("a", 22): b"tail"})
 
 
 if __name__ == "__main__":

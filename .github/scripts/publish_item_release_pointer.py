@@ -23,6 +23,10 @@ CHUNK_BYTES = 512 * 1024
 SLOT_CHUNKS = 64
 
 
+class ActiveSnapshotDamage(SystemExit):
+    """The active generation is readable but its advertised bytes are damaged."""
+
+
 def sha(raw):
     return hashlib.sha256(raw).hexdigest()
 
@@ -119,10 +123,38 @@ def verify_current_snapshot(previous, payloads):
         if indexes & used_chunks:
             raise SystemExit("Active release snapshot entries overlap: " + name)
         used_chunks.update(indexes)
-        if snapshot_file(commit, slot, file, attempts=2) != raw:
-            raise SystemExit("Active release snapshot bytes differ: " + name)
+    for name, raw in payloads.items():
+        try:
+            actual = snapshot_file(commit, slot, files[name], attempts=2)
+        except urllib.error.HTTPError as error:
+            if error.code == 404:
+                raise ActiveSnapshotDamage("Active release snapshot has a missing or wrong-revision shard: " + name) from None
+            raise
+        if actual != raw:
+            raise ActiveSnapshotDamage("Active release snapshot bytes differ: " + name)
     if current_pointer() != previous:
         raise SystemExit("Active pointer changed during snapshot verification")
+
+
+def current_snapshot_healthy(previous, payloads):
+    try:
+        verify_current_snapshot(previous, payloads)
+        return True
+    except ActiveSnapshotDamage:
+        if current_pointer() != previous:
+            raise SystemExit("Active pointer changed during snapshot verification") from None
+
+    # The endpoint can observe transient propagation loss. Require a second
+    # incompatible read and the same active pointer before rebuilding a slot.
+    time.sleep(2)
+    try:
+        verify_current_snapshot(previous, payloads)
+        return True
+    except ActiveSnapshotDamage as error:
+        if current_pointer() != previous:
+            raise SystemExit("Active pointer changed during snapshot verification") from None
+        print(f"{error}; rebuilding the complete release in the inactive slot.", flush=True)
+        return False
 
 
 def stage_snapshot(commit, previous, payloads, token):
@@ -155,7 +187,7 @@ def stage_snapshot(commit, previous, payloads, token):
                 break
             except (urllib.error.URLError, TimeoutError) as error:
                 code = getattr(error, "code", None)
-                if code in (400, 401, 403, 409, 413):
+                if code in (400, 401, 403, 409, 413, 429, 509):
                     raise
                 print(f"Chunk {index} write response inconclusive ({code}); verifying before any retry", file=sys.stderr)
                 time.sleep(5)
@@ -189,13 +221,23 @@ def stage_snapshot(commit, previous, payloads, token):
     return {"slot": slot, "files": files}
 
 
-def main():
-    commit = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip()
-    if len(commit) != 40:
-        raise SystemExit("Invalid assets commit SHA")
-    remote = subprocess.check_output(["git", "ls-remote", "origin", "refs/heads/main"], cwd=ROOT, text=True).split()
-    if not remote or remote[0].lower() != commit.lower():
+def verify_remote_head(commit):
+    try:
+        remote = subprocess.check_output(
+            ["git", "ls-remote", "--exit-code", "origin", "refs/heads/main"],
+            cwd=ROOT, text=True, timeout=30, stderr=subprocess.DEVNULL,
+        ).strip()
+    except (OSError, subprocess.SubprocessError):
+        raise SystemExit("Could not verify Assets remote main; refusing pointer publication") from None
+    if remote != commit + "\trefs/heads/main":
         raise SystemExit("Candidate release is not the current remote main; refusing pointer publication")
+
+
+def main():
+    commit = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True, timeout=10).strip()
+    if len(commit) != 40 or any(c not in "0123456789abcdef" for c in commit):
+        raise SystemExit("Invalid assets commit SHA")
+    verify_remote_head(commit)
 
     release_raw = (ROOT / RELEASE_PATH).read_bytes()
     release = json.loads(release_raw.decode("utf-8"))
@@ -209,7 +251,7 @@ def main():
 
     raw_base = f"https://raw.githubusercontent.com/{REPOSITORY}/{commit}/"
     remote_release = get(raw_base + RELEASE_PATH)
-    if json.loads(remote_release.decode("utf-8")) != release:
+    if remote_release != release_raw:
         raise SystemExit("Pinned raw item release differs from the pushed release")
     payloads = {"item-release.json": remote_release}
     for name, artifact in sorted(artifacts.items()):
@@ -226,16 +268,23 @@ def main():
     pointer = dict(release)
     pointer["assets_revision"] = commit
     previous = current_pointer()
-    if previous and previous.get("snapshot") and immutable_identity(previous) == immutable_identity(pointer):
-        verify_current_snapshot(previous, payloads)
+    if (previous and previous.get("snapshot") and immutable_identity(previous) == immutable_identity(pointer)
+            and current_snapshot_healthy(previous, payloads)):
         print(f"Active snapshot verified: commit={previous['assets_revision']} slot={previous['snapshot']['slot']} files={len(payloads)}")
         return
 
     token = os.environ.get("KV_WRITE_TOKEN", "")
     if not token:
         raise SystemExit("Missing KV_WRITE_TOKEN")
-    pointer["generation"] = os.environ.get("GITHUB_RUN_ID", str(time.time_ns()))
+    generation = os.environ.get("GITHUB_RUN_ID", str(time.time_ns()))
+    active_generation = str((previous or {}).get("generation", ""))
+    if not generation.isascii() or not generation.isdecimal():
+        raise SystemExit("Invalid Item release generation")
+    if active_generation.isascii() and active_generation.isdecimal() and int(active_generation) > int(generation):
+        raise SystemExit("Candidate generation is older than the active release")
+    pointer["generation"] = generation
     pointer["snapshot"] = stage_snapshot(commit, previous, payloads, token)
+    verify_remote_head(commit)
     if current_pointer() != previous:
         raise SystemExit("Active Item pointer changed during staging; refusing publication")
     value = json.dumps(pointer, ensure_ascii=False, sort_keys=True, separators=(",", ":"))

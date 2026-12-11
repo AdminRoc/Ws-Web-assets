@@ -3,7 +3,9 @@ import hashlib
 import io
 import json
 from pathlib import Path
+import subprocess
 import sys
+import tempfile
 import unittest
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -66,13 +68,88 @@ class MainSiteItemReleaseTests(unittest.TestCase):
     def test_a_newer_pair_must_match_both_authoritative_artifacts(self):
         old, new = "a" * 40, "b" * 40
         complete = {"wm-items.json": wm_payload(1501), "drops-index.json": drops_payload(2001)}
-        api = [json.dumps({"sha": new}), json.dumps({"status": "ahead", "merge_base_commit": {"sha": old}})]
+        def history():
+            return SimpleNamespace(
+                latest_descendant=lambda _old, _deadline: new, artifacts=lambda _new, _deadline: complete
+            )
+
         for actual, expected in ((complete, new), ({**complete, "wm-items.json": wm_payload()}, None)):
-            with patch.object(verifier, "fetch_github", side_effect=api), patch.object(verifier, "pinned_artifacts", return_value=complete):
-                self.assertEqual(verifier.verified_successor(old, actual), expected)
-        with patch.object(verifier, "fetch_github") as request:
-            self.assertIsNone(verifier.verified_successor(old, {"wm-items.json": complete["wm-items.json"]}))
-            request.assert_not_called()
+            self.assertEqual(verifier.verified_successor(old, actual, history(), {}, float("inf")), expected)
+        with patch.object(verifier, "GitHistory") as authority:
+            self.assertIsNone(verifier.verified_successor(
+                old, {"wm-items.json": complete["wm-items.json"]}, authority, {}, float("inf")
+            ))
+            authority.latest_descendant.assert_not_called()
+
+    def test_authority_uses_the_complete_git_graph(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            source = root / "authority"
+            local = root / "verifier"
+            source.mkdir()
+            local.mkdir()
+
+            def git(path, *args):
+                return subprocess.check_output(
+                    ["git", "-C", str(path), *args], stderr=subprocess.DEVNULL, text=True
+                ).strip()
+
+            git(source, "init", "-b", "main")
+            folder = source / "data/item"
+            folder.mkdir(parents=True)
+            (folder / "wm-items.json").write_bytes(wm_payload())
+            (folder / "drops-index.json").write_bytes(drops_payload())
+            git(source, "add", "data/item")
+            git(source, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
+                "commit", "--allow-empty", "-m", "first release")
+            old = git(source, "rev-parse", "HEAD")
+            # A real unrelated commit is present on the remote, but never a descendant.
+            git(source, "checkout", "--orphan", "other")
+            git(source, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
+                "commit", "--allow-empty", "-m", "unrelated")
+            other = git(source, "rev-parse", "HEAD")
+            git(source, "checkout", "main")
+            git(source, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
+                "commit", "--allow-empty", "-m", "second release")
+            new = git(source, "rev-parse", "HEAD")
+
+            with patch.object(verifier, "GIT_REMOTE", source.as_uri()):
+                history = verifier.GitHistory(local)
+                history.pin_source(old, float("inf"))
+                self.assertEqual(history.artifacts(old, float("inf"))["wm-items.json"], wm_payload())
+                self.assertEqual(history.latest_descendant(old, float("inf")), new)
+                self.assertIsNone(history.latest_descendant(new, float("inf")))
+                self.assertEqual(git(local, "rev-parse", "--is-shallow-repository"), "false")
+                self.assertIsNone(history.latest_descendant(other, float("inf")))
+                with self.assertRaisesRegex(verifier.AuthorityUnavailable, "source commit"):
+                    history.latest_descendant("f" * 40, float("inf"))
+
+    def test_shallow_history_cannot_authorize_a_successor(self):
+        with tempfile.TemporaryDirectory() as temp:
+            history = verifier.GitHistory(Path(temp))
+            history.initialized = True
+            with patch.object(history, "git", side_effect=["true", "", "true"]):
+                with self.assertRaisesRegex(verifier.AuthorityUnavailable, "shallow"):
+                    history.latest_descendant("a" * 40, float("inf"))
+
+    def test_git_timeout_reports_unknown_authority(self):
+        with tempfile.TemporaryDirectory() as temp:
+            history = verifier.GitHistory(Path(temp))
+            with patch.object(verifier.subprocess, "run", side_effect=subprocess.TimeoutExpired("git", 1)):
+                with self.assertRaisesRegex(verifier.AuthorityUnavailable, "timeout"):
+                    history.latest_descendant("a" * 40, float("inf"))
+
+    def test_unavailable_file_is_not_a_digest_mismatch(self):
+        expected = {"wm-items.json": ("0" * 64, 1)}
+        for response, marker in (((404, b"", {}, "http"), "unavailable"),
+                                 ((0, b"", {}, "timeout"), "timeout")):
+            observed = {}
+            log = io.StringIO()
+            with patch.object(verifier, "fetch", return_value=response), contextlib.redirect_stdout(log):
+                self.assertEqual(verifier.check_once(expected, observed), ["wm-items.json"])
+            self.assertFalse(observed)
+            self.assertIn(marker, log.getvalue())
+            self.assertNotIn("byte-mismatch", log.getvalue())
 
     def test_same_assets_manifest_requires_all_active_shards(self):
         raw = b'{"fixed":"manifest"}'

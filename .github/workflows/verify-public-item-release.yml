@@ -27,6 +27,7 @@ on:
 concurrency:
   group: wfspeed-main-public-item-release
   cancel-in-progress: false
+  queue: max
 
 permissions:
   contents: read
@@ -38,20 +39,31 @@ jobs:
     steps:
       - name: Checkout Ws-Web-assets verifier
         uses: actions/checkout@v5
+        with:
+          persist-credentials: false
 
       - name: Set up Python
         uses: actions/setup-python@v5
         with:
           python-version: '3.12'
 
+      - name: Test the Git authority and exact pair checks
+        run: python3 -B .github/tests/test_verify_main_site_item_release.py
+
       - name: Wait out the main-site cache window and verify exact public bytes
         env:
+          GH_TOKEN: ${{ secrets.PRIVATE_REPO_PAT }}
           SOURCE_SHA: ${{ inputs.source_sha }}
           WM_SHA256: ${{ inputs.wm_sha256 }}
           WM_BYTES: ${{ inputs.wm_bytes }}
           DROPS_SHA256: ${{ inputs.drops_sha256 }}
           DROPS_BYTES: ${{ inputs.drops_bytes }}
         run: |
+          if [[ -z "$GH_TOKEN" ]]; then
+            echo "::error::Ws-Web authority reader credential is unavailable."
+            exit 1
+          fi
+          gh auth setup-git --hostname github.com
           args=(--source-sha "$SOURCE_SHA")
           if [[ -n "$WM_SHA256$WM_BYTES$DROPS_SHA256$DROPS_BYTES" ]]; then
             args+=(--wm-sha256 "$WM_SHA256" --wm-bytes "$WM_BYTES" --drops-sha256 "$DROPS_SHA256" --drops-bytes "$DROPS_BYTES")

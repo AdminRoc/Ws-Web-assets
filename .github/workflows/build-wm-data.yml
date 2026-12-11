@@ -67,6 +67,9 @@ jobs:
       - name: Test the stable-ID continuity guard
         run: python3 -m unittest discover -s tests -p 'test_wm_item_identity_guard.py' -v
 
+      - name: Test independent post-push receipts
+        run: python3 -B -m unittest discover -s tests -p test_item_followup_dispatch.py
+
       - name: Build and publish only the contracted item sources to Ws-Web
         env:
           GH_TOKEN: ${{ secrets.PRIVATE_REPO_PAT }}
@@ -179,12 +182,17 @@ jobs:
             exit 0
           fi
           git commit -m 'data: refresh item catalog and drop index'
+          source_sha="$(git rev-parse --verify 'HEAD^{commit}')"
           if ! git push origin HEAD:main; then
-            python3 .github/scripts/verify_ws_web_target_revision.py "$base" --allow-committed-head
-            echo 'Failed to push generated item sources; no stale output was published.' >&2
-            exit 1
+            if remote_ref="$(timeout 35s git ls-remote --exit-code origin refs/heads/main)" &&
+              [[ "$remote_ref" == "$source_sha"$'\trefs/heads/main' ]]; then
+              echo "Verified the exact Ws-Web commit after an inconclusive push response."
+            else
+              printf '### Ws-Web push not established\n\nCandidate: %s\n' "$source_sha" >> "$GITHUB_STEP_SUMMARY"
+              echo "::error::Ws-Web push could not be verified; no post-push dispatch was attempted."
+              exit 1
+            fi
           fi
-          source_sha="$(git rev-parse HEAD)"
           wm_sha="$(sha256sum data/item/wm-items.json | cut -d ' ' -f 1)"
           wm_bytes="$(wc -c < data/item/wm-items.json | tr -d '[:space:]')"
           drops_sha="$(sha256sum data/item/drops-index.json | cut -d ' ' -f 1)"
@@ -196,9 +204,5 @@ jobs:
             printf -- '- drops-index.json: %s (%s bytes)\n' "$drops_sha" "$drops_bytes"
             printf '\nFor read-only recovery, supply this source SHA to Verify main-site item artifact release. The existing periodic mirror owns its own reconciliation.\n'
           } >> "$GITHUB_STEP_SUMMARY"
-          gh workflow run .github/workflows/sync-item-kv.yml --repo AdminRoc/Ws-Web-assets --ref main
-          gh workflow run .github/workflows/verify-public-item-release.yml \
-            --repo AdminRoc/Ws-Web-assets --ref main \
-            -f source_sha="$source_sha" \
-            -f wm_sha256="$wm_sha" -f wm_bytes="$wm_bytes" \
-            -f drops_sha256="$drops_sha" -f drops_bytes="$drops_bytes"
+          python3 ../.github/scripts/dispatch_item_followups.py \
+            "$source_sha" "$wm_sha" "$wm_bytes" "$drops_sha" "$drops_bytes"

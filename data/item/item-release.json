@@ -12,8 +12,8 @@
     },
     "drops-index": {
       "path": "data/item/drops-index.json",
-      "sha256": "9a877e4101d50a8be7761d50b546cbfc6842b8b026bdc429f7411251b152e4be",
-      "bytes": 5152120,
+      "sha256": "5b5b71ac45114115e2b40bbd86f1bd4cc90763babce406e3ddb5fc1a9abb8bce",
+      "bytes": 5152047,
       "delivery": "raw-only",
       "kv_key": null
     },
@@ -26,15 +26,15 @@
     },
     "item-names-zh": {
       "path": "data/item/item-names-zh.json",
-      "sha256": "4cb49f7ade0b43a978e8331dbe1459f2ed52fe34c61a03cf79153a3503269d7d",
-      "bytes": 4877,
+      "sha256": "eea41988739da48633f0d7b555104c7ddf78e73c29b6d69fedeacdb5cd66ec49",
+      "bytes": 5072,
       "delivery": "raw-only",
       "kv_key": "item_names_zh_json"
     },
     "wm-zh-supplement": {
       "path": "data/item/wm-zh-supplement.json",
-      "sha256": "2e52a1cd3335dd73ef0d4f1a67cbc170ec4a0a5d9216e14af4e988068ec88500",
-      "bytes": 186328,
+      "sha256": "96e12fbea20502cdac0a3a003838361460ebac25832ad556e04cb4975d4d2d39",
+      "bytes": 186692,
       "delivery": "raw-only",
       "kv_key": "wm_zh_supplement_json"
     },
@@ -95,5 +95,5 @@
       "kv_key": "manifest_json"
     }
   },
-  "release_id": "2e44aa73a2a80e581eef5ba322da67ed05296dee"
+  "release_id": "7f2c19f762e95e8f0cadfdc87614b5d7041fdce5"
 }

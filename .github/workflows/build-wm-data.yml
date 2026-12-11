@@ -76,9 +76,9 @@ jobs:
 
           git clone --quiet --depth=1 --filter=blob:none https://github.com/AdminRoc/Ws-Web.git _ws_web
           git clone --quiet --depth=1 --filter=blob:none https://github.com/AdminRoc/Ws-Web-core.git _private
-          git -C _private fetch --quiet --depth=1 origin 1a694c6a97d64d2596f379fb0cec42617262652c
+          git -C _private fetch --quiet --depth=1 origin f5e6ef590aaf5f253bd5803e25d1f85efc281fe4
           git -C _private checkout --quiet --detach FETCH_HEAD
-          test "$(git -C _private rev-parse HEAD)" = 1a694c6a97d64d2596f379fb0cec42617262652c
+          test "$(git -C _private rev-parse HEAD)" = f5e6ef590aaf5f253bd5803e25d1f85efc281fe4
 
           python3 -m unittest discover -s _private/tests -p 'test_build_*.py' -v
           curl --fail --show-error --location --retry 3 --retry-all-errors \
@@ -184,13 +184,21 @@ jobs:
             echo 'Failed to push generated item sources; no stale output was published.' >&2
             exit 1
           fi
-          gh workflow run .github/workflows/sync-item-kv.yml --repo AdminRoc/Ws-Web-assets --ref main
+          source_sha="$(git rev-parse HEAD)"
           wm_sha="$(sha256sum data/item/wm-items.json | cut -d ' ' -f 1)"
           wm_bytes="$(wc -c < data/item/wm-items.json | tr -d '[:space:]')"
           drops_sha="$(sha256sum data/item/drops-index.json | cut -d ' ' -f 1)"
           drops_bytes="$(wc -c < data/item/drops-index.json | tr -d '[:space:]')"
+          {
+            printf '### Committed Ws-Web artifact proof\n'
+            printf -- '- Source: %s\n' "$source_sha"
+            printf -- '- wm-items.json: %s (%s bytes)\n' "$wm_sha" "$wm_bytes"
+            printf -- '- drops-index.json: %s (%s bytes)\n' "$drops_sha" "$drops_bytes"
+            printf '\nFor read-only recovery, supply this source SHA to Verify main-site item artifact release. The existing periodic mirror owns its own reconciliation.\n'
+          } >> "$GITHUB_STEP_SUMMARY"
+          gh workflow run .github/workflows/sync-item-kv.yml --repo AdminRoc/Ws-Web-assets --ref main
           gh workflow run .github/workflows/verify-public-item-release.yml \
             --repo AdminRoc/Ws-Web-assets --ref main \
-            -f source_sha="$(git rev-parse HEAD)" \
+            -f source_sha="$source_sha" \
             -f wm_sha256="$wm_sha" -f wm_bytes="$wm_bytes" \
             -f drops_sha256="$drops_sha" -f drops_bytes="$drops_bytes"

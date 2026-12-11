@@ -9,19 +9,19 @@ on:
         type: string
       wm_sha256:
         description: SHA-256 of the committed wm-items.json
-        required: true
+        required: false
         type: string
       wm_bytes:
         description: Byte length of the committed wm-items.json
-        required: true
+        required: false
         type: string
       drops_sha256:
         description: SHA-256 of the committed drops-index.json
-        required: true
+        required: false
         type: string
       drops_bytes:
         description: Byte length of the committed drops-index.json
-        required: true
+        required: false
         type: string
 
 concurrency:
@@ -51,10 +51,9 @@ jobs:
           WM_BYTES: ${{ inputs.wm_bytes }}
           DROPS_SHA256: ${{ inputs.drops_sha256 }}
           DROPS_BYTES: ${{ inputs.drops_bytes }}
-        run: >-
-          python3 .github/scripts/verify_main_site_item_release.py
-          --source-sha "$SOURCE_SHA"
-          --wm-sha256 "$WM_SHA256"
-          --wm-bytes "$WM_BYTES"
-          --drops-sha256 "$DROPS_SHA256"
-          --drops-bytes "$DROPS_BYTES"
+        run: |
+          args=(--source-sha "$SOURCE_SHA")
+          if [[ -n "$WM_SHA256$WM_BYTES$DROPS_SHA256$DROPS_BYTES" ]]; then
+            args+=(--wm-sha256 "$WM_SHA256" --wm-bytes "$WM_BYTES" --drops-sha256 "$DROPS_SHA256" --drops-bytes "$DROPS_BYTES")
+          fi
+          python3 .github/scripts/verify_main_site_item_release.py "${args[@]}"

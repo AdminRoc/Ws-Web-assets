@@ -12,6 +12,8 @@ from urllib.request import Request, urlopen
 
 PUBLIC_BASE = "https://wfspeed.run/data/item/"
 ARTIFACTS = ("wm-items.json", "drops-index.json")
+REPOSITORY = "AdminRoc/Ws-Web"
+API = "https://api.github.com/repos/" + REPOSITORY
 
 
 def validate_payload(name, payload):
@@ -51,7 +53,7 @@ def fetch(url):
         return 0, b"", {}, str(error.reason)
 
 
-def check_once(expected):
+def check_once(expected, observation=None):
     mismatches = []
     for name, (expected_hash, expected_bytes) in expected.items():
         status, payload, headers, error = fetch(PUBLIC_BASE + name)
@@ -63,6 +65,8 @@ def check_once(expected):
             except (UnicodeError, ValueError, json.JSONDecodeError) as validation_error:
                 matched = False
                 error = "invalid JSON artifact: " + str(validation_error)
+        if observation is not None and status == 200 and payload:
+            observation[name] = payload
         cache = headers.get("EO-Cache-Status", "-") if headers else "-"
         age = headers.get("Age", "-") if headers else "-"
         modified = headers.get("Last-Modified", "-") if headers else "-"
@@ -88,6 +92,35 @@ def check_once(expected):
     return mismatches
 
 
+def fetch_github(url):
+    status, payload, _, error = fetch(url)
+    if status != 200 or not payload:
+        raise ValueError(f"Unable to verify GitHub authority (HTTP {status}): {error}")
+    return payload
+
+
+def pinned_artifacts(commit):
+    if not re.fullmatch(r"[0-9a-f]{40}", commit):
+        raise ValueError("Expected a complete Ws-Web commit SHA")
+    base = f"https://raw.githubusercontent.com/{REPOSITORY}/{commit}/data/item/"
+    payloads = {name: fetch_github(base + name) for name in ARTIFACTS}
+    for name, raw in payloads.items():
+        validate_payload(name, raw)
+    return payloads
+
+
+def verified_successor(source_sha, observation):
+    if set(observation) != set(ARTIFACTS):
+        return None
+    candidate = json.loads(fetch_github(API + "/commits/main")).get("sha", "")
+    if not isinstance(candidate, str) or not re.fullmatch(r"[0-9a-f]{40}", candidate) or candidate == source_sha:
+        return None
+    comparison = json.loads(fetch_github(API + f"/compare/{source_sha}...{candidate}"))
+    if comparison.get("status") != "ahead" or (comparison.get("merge_base_commit") or {}).get("sha") != source_sha:
+        return None
+    return candidate if pinned_artifacts(candidate) == observation else None
+
+
 def parse_expected(args):
     if not re.fullmatch(r"[0-9a-f]{40}", args.source_sha, re.I):
         raise ValueError("source SHA must be a full 40-character commit hash")
@@ -96,9 +129,11 @@ def parse_expected(args):
         ("wm-items.json", args.wm_sha256, args.wm_bytes),
         ("drops-index.json", args.drops_sha256, args.drops_bytes),
     ):
-        if not re.fullmatch(r"[0-9a-f]{64}", digest, re.I):
+        if not digest and size is None:
+            continue
+        if not isinstance(digest, str) or not re.fullmatch(r"[0-9a-f]{64}", digest, re.I):
             raise ValueError("artifact SHA-256 is malformed")
-        if size < 1:
+        if type(size) is not int or size < 1:
             raise ValueError("artifact byte length must be positive")
         expected[name] = (digest.lower(), size)
     return expected
@@ -107,10 +142,10 @@ def parse_expected(args):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--source-sha", required=True)
-    parser.add_argument("--wm-sha256", required=True)
-    parser.add_argument("--wm-bytes", required=True, type=int)
-    parser.add_argument("--drops-sha256", required=True)
-    parser.add_argument("--drops-bytes", required=True, type=int)
+    parser.add_argument("--wm-sha256")
+    parser.add_argument("--wm-bytes", type=int)
+    parser.add_argument("--drops-sha256")
+    parser.add_argument("--drops-bytes", type=int)
     parser.add_argument("--initial-delay", type=int, default=1860)
     parser.add_argument("--max-wait", type=int, default=600)
     parser.add_argument("--interval", type=int, default=60)
@@ -119,6 +154,12 @@ def main():
         raise SystemExit("delay/wait must be non-negative and interval must be positive")
     try:
         expected = parse_expected(args)
+        source_sha = args.source_sha.lower()
+        baseline = pinned_artifacts(source_sha)
+        pinned = {name: (hashlib.sha256(raw).hexdigest(), len(raw)) for name, raw in baseline.items()}
+        if expected and expected != pinned:
+            raise ValueError("The supplied digests do not describe the reviewed Ws-Web commit")
+        expected = pinned
     except ValueError as error:
         raise SystemExit(str(error)) from error
 
@@ -137,8 +178,17 @@ def main():
     while True:
         attempt += 1
         print("Public item artifact readback attempt %d" % attempt, flush=True)
-        if not check_once(expected):
+        observation = {}
+        if not check_once(expected, observation):
             print("Main-site public item artifacts match the committed Ws-Web source.", flush=True)
+            return 0
+        try:
+            successor = verified_successor(source_sha, observation)
+        except (ValueError, OSError) as error:
+            print("Successor verification unavailable: " + str(error), flush=True)
+            successor = None
+        if successor:
+            print(f"Expected {source_sha} was superseded by complete authoritative {successor}.", flush=True)
             return 0
         remaining = deadline - time.monotonic()
         if remaining <= 0:

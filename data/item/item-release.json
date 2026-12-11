@@ -12,8 +12,8 @@
     },
     "drops-index": {
       "path": "data/item/drops-index.json",
-      "sha256": "bdf003345342262833eff349ae7caa00dc47ee396f771703fdb4c3ef1b0e3bab",
-      "bytes": 5152025,
+      "sha256": "9a877e4101d50a8be7761d50b546cbfc6842b8b026bdc429f7411251b152e4be",
+      "bytes": 5152120,
       "delivery": "raw-only",
       "kv_key": null
     },
@@ -95,5 +95,5 @@
       "kv_key": "manifest_json"
     }
   },
-  "release_id": "c7436543d1a492889cceeed0f6bed3c3c801898e"
+  "release_id": "2e44aa73a2a80e581eef5ba322da67ed05296dee"
 }

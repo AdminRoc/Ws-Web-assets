@@ -5,10 +5,13 @@
     "officialDropTable": "https://warframe-web-assets.nyc3.cdn.digitaloceanspaces.com/uploads/cms/hnfvc0o3jnfvc873njb03enrf56.html",
     "officialDropTableSha256": "22d20f96e294b18b761f6f84d0fca21d6dd8737e0b440898235b9c34d0c09918",
     "previousWsWebCommit": "a93d5ea491301527333be7e145a2d78a59b2b341",
+    "hotfixNotes": "https://forums.warframe.com/topic/1535935-tau-hotfix-4502/",
+    "hotfixPreviousWsWebCommit": "6dbfa1a49d317bcb8f8755ec0693793aa4de950b",
     "review": [
       "17 Lavos Prime / Cedo Prime / Dual Zoren Prime rotation relics leave current drops: 34 item keys, 2231 exact previous source rows. Their relic opening rewards and inventory/history remain.",
       "22 Eris -> Eris Mortem source labels, including Event labels: 458 rows with unchanged item, rotation, probability, rarity and multiplicity.",
-      "Axi C13 Relic leaves two Plague Star stage sources; Kuva Bailiff's revised mod pool no longer drops Pressure Point and adds Evasive Recovery."
+      "Axi C13 Relic leaves two Plague Star stage sources; Kuva Bailiff's revised mod pool no longer drops Pressure Point and adds Evasive Recovery.",
+      "Tau 45.0.2 retires only Meso V20 acquisition. Approve loss of the 205 fingerprinted launch-table acquisition rows when the official index removes them. Keep the original V20 opening rewards and inventory history."
     ]
   },
   "reviewedRemovals": [
@@ -72,6 +75,8 @@
     {"item": "Meso D9 Relic (Radiant)", "sourceCount": 3, "sourceRowsSha256": "87ee44bd8cefc6dcfce6dbf4dc03520ac2f71d365f0c2cbfd3af1d8ff43cdc19"},
     {"item": "Meso V17 Relic", "sourceCount": 184, "sourceRowsSha256": "41a7ae84fb9eff9a0b842e1f95a3de1b4614d95f82da220978ccc7085c0d906f"},
     {"item": "Meso V17 Relic (Radiant)", "sourceCount": 3, "sourceRowsSha256": "243d05ed20d58406d19d1e5fd00fcc4ff2987dd6009c9fb0fc8cfb75fd2ac803"},
+    {"item": "Meso V20 Relic", "sourceCount": 203, "sourceRowsSha256": "c99596b6de538656f6450f0cc91412d2cd0adfda75f368851b51d5a82d886c29"},
+    {"item": "Meso V20 Relic (Radiant)", "sourceCount": 2, "sourceRowsSha256": "0338d015ee7446406219cbc072ccee34521a06119b7181ad5b936985a41f4cca"},
     {"item": "Neo A16 Relic", "sourceCount": 176, "sourceRowsSha256": "1e010d3bb9aa7eddf67a1e8ea3a948154a10124a323c5d3f8300d8a2f36e5e4f"},
     {"item": "Neo A16 Relic (Radiant)", "sourceCount": 3, "sourceRowsSha256": "a7515a2e1e2aeb13a136c77837ae17c478c83d9accf18c2f6a14e4112f920066"},
     {"item": "Neo C11 Relic", "sourceCount": 161, "sourceRowsSha256": "d7108f8aa21bb8563711690db31b35c841c903a2bfd2ea1cab7197d5cee00165"},

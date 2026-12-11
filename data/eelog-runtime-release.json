@@ -1,16 +1,16 @@
 {
   "schemaVersion": 1,
-  "assetsRevision": "5f6a43424e42a55a10ea9eb3450583b6e0646165",
+  "assetsRevision": "026f8c97c5f15d900f82d3df3c2fb3374c7a0ef8",
   "artifacts": {
     "translationsScript": {
       "path": "js/wf-translations.js",
-      "sha256": "d6aad8079ee53c7e66e70fc0125ee2d7957b74db983df723acbb9740ed58797f",
-      "bytes": 51528
+      "sha256": "21304fef1133c3c4dfcc21544222ddd1eecf8020f73ccaf916766c7a4aae46ff",
+      "bytes": 57294
     },
     "i18nJson": {
       "path": "data/i18n/wf-i18n.json",
-      "sha256": "b4c446e94ccd5d68320104271c050a656e30391da93b64aafaf5b6e15cbbf0db",
-      "bytes": 528790
+      "sha256": "bc2cc09c4927a4f8ef86f19787da396dfeec62b52b70e8e7c3de50775e584983",
+      "bytes": 529035
     }
   }
 }

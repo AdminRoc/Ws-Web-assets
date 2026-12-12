@@ -1,248 +1,183 @@
 #!/usr/bin/env python3
-"""Harvest item icons from wiki.warframe.com into this assets repo.
+"""Audit the committed icon catalog, or register a locally reviewed set of images.
 
-Sources (Ws-Web public repo, raw.githubusercontent):
-data/item/wm-items.json     -> all Warframe.market items (en names)
-data/item/drops-index.json  -> drop-only items not present in wm-items
-Resolve each item to a wiki thumbnail via MediaWiki API (pageimages, 300px),
-download the image into icons/<NormalizedName>.<ext>, and write manifest.json
-mapping original en name -> repo-relative path. Runs daily on a schedule:
-existing files are skipped (incremental), so newly added items get picked up
-while unchanged icons do not churn the git history.
+The .github/scripts/reviewed-icons.json review file maps each exact English item name to {"path": "icons/...",
+"sha256": "..."}. A review can explicitly reuse another item's image. This
+entry point never guesses associations from a search result or a filename.
 """
-
+import argparse
+import hashlib
+import io
 import json
 import os
 import re
-import sys
-import time
-import urllib.parse
-import urllib.request
+import tempfile
+from pathlib import Path
 
-API = "https://wiki.warframe.com/api.php"
-UA = "wfspeed-assets/1.0 (+https://wfspeed.run; non-commercial icon harvest)"
-RAW = "https://raw.githubusercontent.com/AdminRoc/Ws-Web-assets/main/data/item/"
-OUT_DIR = "icons"
-
-QTY_PREFIX_RE = re.compile(r"^\d+[xX]?\s+")
-PURE_CREDITS_RE = re.compile(r"^[\d,]+\s+Credits\s+Cache$", re.I)
-PURE_ENDO_RE = re.compile(r"^[\d,]+\s+Endo$", re.I)
-
-# WM 部件名后缀：wiki 无独立页面，归一化到主物品页（如 "Soma Prime Set" -> "Soma Prime"）
-PART_SUFFIXES = {
-    "Set", "Blueprint", "Barrel", "Receiver", "Stock", "Grip", "Blade",
-    "Handle", "Link", "Neuroptics", "Chassis", "Systems", "Head",
-    "Ornament", "Guard", "String", "Scabbard", "Pouch", "Limb", "Lower",
-    "Upper", "Main", "Weapon", "Set", "Skin", "Helmet", "Sigil",
-}
+FORMATS = {".png": "PNG", ".jpg": "JPEG", ".jpeg": "JPEG", ".webp": "WEBP"}
 
 
-def candidate_titles(name):
-    """原样标题优先，其次逐层去尾部件词（最多两层），如
-    'Soma Prime Stock' -> ['Soma Prime Stock', 'Soma Prime', 'Soma']"""
-    cands = [name]
-    parts = name.split()
-    for _ in range(2):
-        if len(parts) <= 1:
-            break
-        parts = parts[:-1]
-        cands.append(" ".join(parts))
-    return cands
+def unique_mapping(pairs):
+    result = {}
+    for key, value in pairs:
+        if not key.strip() or key in result:
+            raise ValueError(f"Empty or duplicate icon key: {key!r}")
+        result[key] = value
+    return result
 
 
-def http_get_json(url):
-    req = urllib.request.Request(url, headers={"User-Agent": UA})
-    with urllib.request.urlopen(req, timeout=20) as r:
-        return json.loads(r.read().decode("utf-8"))
+def read_mapping(raw):
+    value = json.loads(raw, object_pairs_hook=unique_mapping)
+    if not isinstance(value, dict):
+        raise ValueError("Expected a mapping")
+    return value
 
 
-def fetch_bytes(url):
-    req = urllib.request.Request(
-        url,
-        headers={"User-Agent": UA, "Referer": "https://wfspeed.run/"},
-    )
-    with urllib.request.urlopen(req, timeout=30) as r:
-        return r.read()
+def file_index(root):
+    folder = root / "icons"
+    if folder.is_symlink() or folder.resolve().parent != root.resolve():
+        raise ValueError("Invalid icons directory")
+    names = {}
+    for file in folder.iterdir():
+        key = file.name.casefold()
+        if key in names:
+            raise ValueError(f"Case collision in icons: {file.name}")
+        names[key] = file.name
+    return names
 
 
-def normalize(name):
-    return QTY_PREFIX_RE.sub("", name).strip()
+def checked_file(root, relative, names):
+    if not isinstance(relative, str) or not re.fullmatch(r"icons/[A-Za-z0-9_.-]+", relative):
+        raise ValueError(f"Invalid icon path: {relative!r}")
+    file = root / relative
+    if names.get(file.name.casefold()) != file.name or file.is_symlink() or not file.is_file():
+        raise ValueError(f"Missing, linked or incorrectly cased icon: {relative}")
+    if not file.stat().st_size:
+        raise ValueError(f"Empty icon: {relative}")
+    return file
 
 
-def is_skippable(name):
-    return bool(PURE_CREDITS_RE.match(name) or PURE_ENDO_RE.match(name))
+def decoded_format(raw):
+    from PIL import Image
+
+    with Image.open(io.BytesIO(raw), formats=["PNG", "JPEG", "WEBP"]) as image:
+        image.verify()
+    with Image.open(io.BytesIO(raw), formats=["PNG", "JPEG", "WEBP"]) as image:
+        image.load()
+        return image.format
 
 
-def safe_file(name):
-    return re.sub(r"[^A-Za-z0-9_.\-]", "_", name)
+def validate_reviews(root, manifest, approvals, eligible, names):
+    additions = {}
+    for name, review in approvals.items():
+        if not isinstance(review, dict) or set(review) != {"path", "sha256"}:
+            raise ValueError(f"Incomplete icon review: {name}")
+        relative = review["path"]
+        if name not in eligible or (name in manifest and manifest[name] != relative):
+            raise ValueError(f"Unknown name or conflicting icon mapping: {name}")
+        file = checked_file(root, relative, names)
+        raw = file.read_bytes()
+        if hashlib.sha256(raw).hexdigest() != review["sha256"]:
+            raise ValueError(f"Reviewed image has changed: {name}")
+        if decoded_format(raw) != FORMATS.get(file.suffix.lower()):
+            raise ValueError(f"Image format disagrees with its extension: {name}")
+        if name not in manifest:
+            additions[name] = relative
+    return additions
 
 
-def batch_pageimages(titles):
-    """titles: list[str]. Returns {title: thumb_url} via prop=pageimages (300px)."""
-    out = {}
-    for i in range(0, len(titles), 50):
-        chunk = titles[i:i + 50]
-        q = urllib.parse.quote("|".join(chunk))
-        url = (API + "?action=query&titles=" + q +
-               "&prop=pageimages&format=json&pithumbsize=600&redirects=1")
-        try:
-            data = http_get_json(url)
-        except Exception as e:
-            print("batch query failed:", e)
-            time.sleep(1)
-            continue
-        pages = data.get("query", {}).get("pages", {})
-        redirects = {r["from"]: r["to"] for r in data.get("query", {}).get("redirects", [])}
-        by_title = {}
-        for orig in chunk:
-            by_title[redirects.get(orig, orig)] = orig
-        for _, p in pages.items():
-            if "missing" in p:
-                continue
-            t = p.get("title")
-            thumb = (p.get("thumbnail") or {}).get("source")
-            if not thumb:
-                continue
-            out[by_title.get(t, t)] = thumb
-        time.sleep(0.15)
-    return out
+def apply_review(root, approvals, eligible):
+    target = root / "manifest.json"
+    original = target.read_bytes()
+    manifest = read_mapping(original)
+    if not manifest:
+        raise ValueError("Existing icon manifest is empty")
+    names = file_index(root)
+    for relative in set(manifest.values()):
+        checked_file(root, relative, names)
 
-
-def opensearch_fallback(title):
-    url = API + "?action=opensearch&search=" + urllib.parse.quote(title) + "&limit=1&format=json"
+    additions = validate_reviews(root, manifest, approvals, eligible, names)
+    if not additions:
+        return 0
+    manifest.update(additions)
+    payload = json.dumps(manifest, ensure_ascii=False, indent=0, separators=(",", ":")).encode()
+    with tempfile.NamedTemporaryFile(dir=root, delete=False) as handle:
+        pending = Path(handle.name)
     try:
-        data = http_get_json(url)
-    except Exception:
-        return None
-    cands = data[1] if len(data) > 1 else []
-    return cands[0] if cands else None
+        pending.write_bytes(payload)
+        if target.read_bytes() != original:
+            raise ValueError("Icon manifest changed during review")
+        for review in approvals.values():
+            file = checked_file(root, review["path"], names)
+            if hashlib.sha256(file.read_bytes()).hexdigest() != review["sha256"]:
+                raise ValueError("Reviewed image changed before publication")
+        os.replace(pending, target)
+    finally:
+        pending.unlink(missing_ok=True)
+    return len(additions)
+
+
+# Preserve the pre-review catalog, including historical filenames with legacy
+# extensions. Hash decoded JSON so line endings and key order are immaterial.
+# Assets b529604, cross-checked against every Git blob on 2026-12-12.
+LEGACY_ICONS = "80b383064dd54bf40ef57d13501f139588f829988ed9ffa7193ac2cc4f46dcec"
+LEGACY_WIKI = "e16dae67111502e1da208ac4a8bb1e208b30564f7f21280040ec24363ce42ae5"
+
+
+def identity(mapping):
+    raw = json.dumps(mapping, sort_keys=True, ensure_ascii=False, separators=(",", ":"))
+    return hashlib.sha256(raw.encode()).hexdigest()
+
+
+def icon_identity(root, mapping):
+    names = file_index(root)
+    entries = {}
+    for name, relative in mapping.items():
+        raw = checked_file(root, relative, names).read_bytes()
+        entries[name] = [relative, hashlib.sha256(raw).hexdigest()]
+    return identity(entries)
+
+
+def verify_wiki(path):
+    if identity(read_mapping(path.read_bytes())) != LEGACY_WIKI:
+        raise ValueError("Wiki thumbnail mappings differ from the preserved catalog. Review required.")
+
+
+def verify_release(root, approvals, baseline=LEGACY_ICONS):
+    manifest = read_mapping((root / "manifest.json").read_bytes())
+    legacy = {key: path for key, path in manifest.items() if key not in approvals}
+    if icon_identity(root, legacy) != baseline:
+        raise ValueError("Icon baseline differs. Check for unreviewed additions, changes or missing images.")
+    for name, review in approvals.items():
+        if name not in manifest or not isinstance(review, dict) or manifest[name] != review.get("path"):
+            raise ValueError(f"Manifest does not contain the reviewed path: {name}")
+    # Recheck approved content independently of the catalog's current tradability.
+    # The check path must never write, even if the manifest changes underfoot.
+    validate_reviews(root, manifest, approvals, set(approvals), file_index(root))
 
 
 def main():
-    os.makedirs(OUT_DIR, exist_ok=True)
-
-    wm = http_get_json(RAW + "wm-items.json")
-    drops = http_get_json(RAW + "drops-index.json")
-    wm_en = set((it.get("en") or "").lower() for it in wm.get("items", []))
-    drop_items = drops.get("items", {})
-
-    # WM 物品若已有有效图标（manifest 已覆盖，由 WM 源下载）则跳过 wiki 查询；
-    # 仅 wiki 补漏：WM 无图标(unknown.png) 的物品 + 掉落专属物品
-    names = []
-    for it in wm.get("items", []):
-        if it.get("en") and (not it.get("icon") or it["icon"].endswith("unknown.png")):
-            names.append(it["en"])
-    for en in drop_items:
-        if en.lower() not in wm_en:
-            names.append(en)
-
-    norm_map = {}
-    skipped = 0
-    for en in names:
-        if is_skippable(en):
-            skipped += 1
-            continue
-        norm = normalize(en)
-        if norm.lower() not in {n.lower() for n in norm_map}:
-            norm_map[norm] = en
-
-    print("total items:", len(names), "| skipped currency:", skipped,
-          "| unique to query:", len(norm_map))
-
-    thumbs = batch_pageimages(list(norm_map.keys()))
-    print("exact/redirect matches:", len(thumbs))
-
-    # 归一化回退：对未命中标题逐层剥离部件后缀再查
-    unresolved = [t for t in norm_map if t not in thumbs]
-    if unresolved:
-        cand_map = {}
-        for t in unresolved:
-            for c in candidate_titles(t)[1:]:
-                cand_map.setdefault(c, t)
-        cand_thumbs = batch_pageimages(list(cand_map.keys()))
-        for c, orig in cand_map.items():
-            if c in cand_thumbs:
-                thumbs[orig] = cand_thumbs[c]
-        print("resolved via part-normalization:", sum(1 for t in unresolved if t in thumbs))
-
-    unresolved = [t for t in norm_map if t not in thumbs]
-    for t in unresolved:
-        cand = opensearch_fallback(t)
-        if cand and cand != t:
-            try:
-                d = http_get_json(API + "?action=query&titles=" +
-                                  urllib.parse.quote(cand) +
-                                  "&prop=pageimages&format=json&pithumbsize=600&redirects=1")
-                for _, p in d.get("query", {}).get("pages", {}).items():
-                    th = (p.get("thumbnail") or {}).get("source")
-                    if th:
-                        thumbs[t] = th
-            except Exception:
-                pass
-        time.sleep(0.1)
-    print("matched after fallback:", len(thumbs))
-
-    # 与已有 manifest 合并（WM 源下载的条目保留，wiki 只补缺失）
-    existing = {}
-    if os.path.exists("manifest.json"):
-        with open("manifest.json", encoding="utf-8") as f:
-            existing = json.load(f)
-    manifest = dict(existing)
-    new_files = 0
-
-    def dl(url, dest):
-        if os.path.exists(dest) and os.path.getsize(dest) > 0:
-            return False
-        try:
-            data = fetch_bytes(url)
-            if len(data) > 100:
-                with open(dest, "wb") as f:
-                    f.write(data)
-                return True
-            return False
-        except Exception as e:
-            print("download failed:", url, e)
-            return False
-
-    jobs = []
-    for norm_t, url in thumbs.items():
-        en = norm_map[norm_t]
-        # 已有条目且文件在 → 跳过（不覆盖、不降级既有高清资产）
-        if en in existing and os.path.exists(os.path.join(OUT_DIR, os.path.basename(existing[en]))):
-            continue
-        ext = os.path.splitext(url.split("?")[0])[1] or ".png"
-        # 命名与 manifest 规范一致：en 规范化（非 wiki 页名），保证每日增量零冲突
-        fname = safe_file(en) + ext
-        dest = os.path.join(OUT_DIR, fname)
-        # 大小写不敏感冲突消解（同物品不同拼写，如 Zid-An Asheir vs Zid-an_Asheir）：
-        # 复用现有文件路径，避免 Windows 覆盖 / manifest 指向重复文件
-        reused = None
-        if not os.path.exists(dest):
-            low = fname.lower()
-            for fn in os.listdir(OUT_DIR):
-                if fn.lower() == low and fn != fname:
-                    reused = fn
-                    break
-        if reused:
-            jobs.append((en, None, None, "icons/" + reused))
-            continue
-        jobs.append((en, url, dest, "icons/" + fname))
-
-    download_jobs = [(url, dest) for _, url, dest, _ in jobs if url is not None]
-    for i, (url, dest) in enumerate(download_jobs, 1):
-        if dl(url, dest):
-            new_files += 1
-        if i % 100 == 0:
-            print("download progress:", i, "/", len(download_jobs), "| new:", new_files, flush=True)
-
-    for en, _, _, rel in jobs:
-        manifest[en] = rel
-
-    with open("manifest.json", "w", encoding="utf-8") as f:
-        json.dump(manifest, f, ensure_ascii=False, indent=0, separators=(",", ":"))
-
-    print("manifest entries:", len(manifest), "| new files:", new_files)
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--apply", action="store_true", help="Register manually reviewed local files")
+    parser.add_argument("--wiki-index", type=Path, default=Path("data/item/wiki-icon-harvest.json"))
+    args = parser.parse_args()
+    root = Path.cwd()
+    verify_wiki(args.wiki_index)
+    review_path = root / ".github/scripts/reviewed-icons.json"
+    reviews = read_mapping(review_path.read_bytes()) if review_path.exists() else {}
+    if args.apply:
+        catalog = json.loads((root / "data/item/wm-items.json").read_bytes())["items"]
+        drops = json.loads((root / "data/item/drops-index.json").read_bytes())["items"]
+        if not isinstance(catalog, list) or not catalog or not isinstance(drops, dict) or not drops:
+            raise ValueError("Invalid market or drops input")
+        existing = read_mapping((root / "manifest.json").read_bytes())
+        verify_release(root, {k: v for k, v in reviews.items() if k in existing})
+        eligible = {row["en"] for row in catalog} | set(drops) | set(existing)
+        added = apply_review(root, reviews, eligible)
+        print(f"Reviewed additions: {added}")
+    verify_release(root, reviews)
+    print(f"Icon audit passed. Reviewed entries since baseline: {len(reviews)}")
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    main()

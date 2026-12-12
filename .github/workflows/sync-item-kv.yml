@@ -69,6 +69,13 @@ jobs:
       - name: Test active-slot verification and inactive-slot recovery
         run: python3 -B -m unittest discover -s tests -p test_publish_item_release_pointer.py
 
+      - name: Install image decoder for reviewed additions
+        if: hashFiles('.github/scripts/reviewed-icons.json') != ''
+        run: python3 -m pip install --disable-pip-version-check --only-binary=":all:" Pillow
+
+      - name: Require reviewed icons before creating a release
+        run: python3 -B .github/scripts/harvest_icons.py --wiki-index _source/data/item/wiki-icon-harvest.json
+
       - name: Mirror and validate declared plaintext artifacts
         run: |
           python3 tools/sync_item_artifacts.py --source-root _source

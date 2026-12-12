@@ -16,6 +16,9 @@ from pathlib import Path
 
 
 ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "tools"))
+from sync_item_artifacts import read_json, validate_release_identity
+
 REPOSITORY = "AdminRoc/Ws-Web-assets"
 RELEASE_PATH = "data/item/item-release.json"
 ENDPOINT = "https://item.wfspeed.run"
@@ -263,21 +266,17 @@ def read_pinned_payloads(commit, release_raw=None):
     if release_raw is not None and remote_release != release_raw:
         raise SystemExit("Pinned raw item release differs from the pushed release")
     release = json.loads(remote_release.decode("utf-8"))
-    if release.get("schema_version") != 1 or release.get("source_repository") != "Ws-Web":
-        raise SystemExit("Item release schema or source repository mismatch")
-    if release.get("assets_release_path") != RELEASE_PATH:
-        raise SystemExit("Item release path mismatch")
-    artifacts = release.get("artifacts")
-    if not isinstance(artifacts, dict) or not artifacts:
-        raise SystemExit("Item release has no declared artifacts")
+    try:
+        validate_release_identity(release, read_json(ROOT / "item-artifact-contract.json"))
+    except ValueError as error:
+        raise SystemExit(str(error)) from None
+    artifacts = release["artifacts"]
 
     payloads = {"item-release.json": remote_release}
     for name, artifact in sorted(artifacts.items()):
         path = artifact.get("path")
         expected_sha = artifact.get("sha256")
         expected_bytes = artifact.get("bytes")
-        if not path or not isinstance(expected_sha, str) or len(expected_sha) != 64 or not isinstance(expected_bytes, int):
-            raise SystemExit("Incomplete item release entry: " + name)
         raw = get(raw_base + urllib.parse.quote(path, safe="/._-"))
         if len(raw) != expected_bytes or sha(raw) != expected_sha.lower():
             raise SystemExit("Pinned raw item artifact mismatch: " + path)

@@ -31,6 +31,34 @@ def release_identifier(release):
     return hashlib.sha256(payload).hexdigest()[:40]
 
 
+def validate_release_identity(release, contract):
+    """Require the complete declared mapping before following any remote path."""
+    if (not isinstance(release, dict) or type(release.get("schema_version")) is not int
+            or release["schema_version"] != 1
+            or release.get("source_repository") != contract["source_repository"]
+            or release.get("assets_release_path") != "data/item/item-release.json"):
+        raise ValueError("Item release contract header mismatch")
+    artifacts = release.get("artifacts")
+    declared = contract["artifacts"]
+    if (not declared or not isinstance(artifacts, dict) or len(artifacts) != len(declared)
+            or set(artifacts) != {item["id"] for item in declared}):
+        raise ValueError("Item release contract key set mismatch")
+    paths = set()
+    for item in declared:
+        name = item["id"]
+        entry = artifacts[name]
+        path = item["asset_path"]
+        if (not isinstance(entry, dict) or entry.get("path") != path or path in paths
+                or entry.get("delivery") != item["delivery"] or entry.get("kv_key") != item.get("kv_key")
+                or type(entry.get("bytes")) is not int or entry["bytes"] <= 0
+                or not isinstance(entry.get("sha256"), str) or len(entry["sha256"]) != 64
+                or any(ch not in "0123456789abcdef" for ch in entry["sha256"])):
+            raise ValueError("Item release contract entry mismatch: " + name)
+        paths.add(path)
+    if release.get("release_id") != release_identifier(release):
+        raise ValueError("Item release identity mismatch")
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--source-root", required=True, help="Local Ws-Web root")
@@ -75,6 +103,7 @@ def main():
         }
 
     release["release_id"] = release_identifier(release)
+    validate_release_identity(release, contract)
     release_path = assets_root / "data/item/item-release.json"
     release_text = (json.dumps(release, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
     if not release_path.is_file() or release_bytes(release_path) != release_text:

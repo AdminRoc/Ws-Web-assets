@@ -5,6 +5,8 @@ import hashlib
 import json
 from pathlib import Path
 
+from sync_item_artifacts import validate_release_identity
+
 
 def release_bytes(path):
     # GitHub Actions publishes Linux LF bytes; local Windows worktrees may use CRLF.
@@ -34,9 +36,13 @@ def main():
     assets_root = Path(args.assets_root).resolve()
     contract = parse_json(assets_root / args.contract)
     release = parse_json(assets_root / "data/item/item-release.json")
-    release_artifacts = release.get("artifacts", {})
     limit = int(contract.get("kv_value_limit_bytes", 0))
     report = {"schema_version": 1, "artifacts": [], "errors": []}
+    try:
+        validate_release_identity(release, contract)
+    except ValueError as error:
+        report["errors"].append(str(error))
+    release_artifacts = release.get("artifacts") if isinstance(release, dict) else None
 
     keys = set()
     for artifact in contract["artifacts"]:
@@ -78,8 +84,8 @@ def main():
         if not entry["asset_matches_source"]:
             report["errors"].append(f"{artifact['id']}: assets mirror missing or differs from source")
 
-        release_entry = release_artifacts.get(artifact["id"])
-        if not release_entry:
+        release_entry = release_artifacts.get(artifact["id"]) if isinstance(release_artifacts, dict) else None
+        if not isinstance(release_entry, dict):
             report["errors"].append(f"{artifact['id']}: missing release metadata")
         elif not asset.is_file() or release_entry.get("sha256") != release_digest(asset) or release_entry.get("bytes") != len(release_bytes(asset)):
             report["errors"].append(f"{artifact['id']}: release metadata differs from assets mirror")

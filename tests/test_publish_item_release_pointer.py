@@ -18,6 +18,32 @@ MODULE = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(MODULE)
 
 
+class ReleaseIdentityTests(unittest.TestCase):
+    def test_rejects_incomplete_or_misbound_release_before_payload_reads(self):
+        for defect in ("subset", "extra", "swapped", "wrong_key", "bad_id", "empty"):
+            with self.subTest(defect=defect):
+                release = json.loads((ROOT / MODULE.RELEASE_PATH).read_bytes())
+                entries = release["artifacts"]
+                item = entries["wm-items"]
+                if defect == "subset":
+                    entries.pop("drops-index")
+                elif defect == "extra":
+                    entries["other"] = item
+                elif defect == "swapped":
+                    item["path"] = entries["drops-index"]["path"]
+                elif defect == "wrong_key":
+                    item["kv_key"] = "other"
+                elif defect == "empty":
+                    item["bytes"] = 0
+                identity = {k: v for k, v in release.items() if k != "release_id"}
+                release["release_id"] = ("0" * 40 if defect == "bad_id" else
+                    MODULE.sha(json.dumps(identity, sort_keys=True, separators=(",", ":")).encode())[:40])
+                with mock.patch.object(MODULE, "get", return_value=json.dumps(release).encode()) as get:
+                    with self.assertRaisesRegex(SystemExit, "contract|identity"):
+                        MODULE.read_pinned_payloads("a" * 40)
+                    self.assertEqual(get.call_count, 1)
+
+
 class Response:
     def __init__(self, body=b"ok"):
         self.body = body
@@ -162,10 +188,12 @@ class ItemPointerTests(unittest.TestCase):
                 new, old = "b" * 40, "a" * 40
                 release = {
                     "schema_version": 1, "source_repository": "Ws-Web",
-                    "assets_release_path": MODULE.RELEASE_PATH, "release_id": "c" * 40,
+                    "assets_release_path": MODULE.RELEASE_PATH,
                     "artifacts": {"wm-items": {"path": "data/item/wm-items.json",
+                                               "delivery": "raw-only",
                                                "bytes": len(raw), "sha256": MODULE.sha(raw)}},
                 }
+                release["release_id"] = MODULE.sha(json.dumps(release, sort_keys=True, separators=(",", ":")).encode())[:40]
                 release_raw = json.dumps(release).encode()
                 active = dict(release, assets_revision=old, generation="1", snapshot={"slot": "a", "files": {
                     "item-release.json": {"start": 0, "count": 1, "sha256": MODULE.sha(release_raw)},
@@ -177,6 +205,11 @@ class ItemPointerTests(unittest.TestCase):
                 verified_catalog = False
                 active_reads = 0
                 root = pathlib.Path(folder)
+                (root / "item-artifact-contract.json").write_text(json.dumps({
+                    "source_repository": "Ws-Web",
+                    "artifacts": [{"id": "wm-items", "asset_path": "data/item/wm-items.json",
+                                   "delivery": "raw-only"}],
+                }), encoding="utf-8")
                 descriptor = root / MODULE.RELEASE_PATH
                 descriptor.parent.mkdir(parents=True)
                 descriptor.write_bytes(release_raw)

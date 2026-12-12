@@ -285,5 +285,39 @@ class ItemPointerTests(unittest.TestCase):
                                  {("a", 0): release_raw, ("a", 22): b"tail"})
 
 
+class SnapshotCapacityTests(unittest.TestCase):
+    def test_repeated_release_plans_reuse_two_slots_and_ignore_unused_tails(self):
+        active, keys = None, set()
+        for generation in range(80):
+            size = (64, 3, 1, 64)[generation % 4]
+            payloads = {str(i): b"x" for i in range(size)}
+            layout, chunks = MODULE.plan_snapshot(active, payloads, {"release_id": str(generation)})
+            self.assertEqual(layout["slot"], "ab"[generation % 2])
+            self.assertEqual(len(chunks), size)
+            self.assertEqual(set(layout["files"]), set(payloads))
+            for name, file in layout["files"].items():
+                self.assertEqual((file["start"], file["count"]), (int(name), 1))
+                keys.add((layout["slot"], file["start"]))
+            active = {"snapshot": layout}
+        self.assertEqual(len(keys), 128)
+
+    def test_overflow_stops_before_staging(self):
+        cases = [
+            ({"item": b"x"}, {"extra": "界" * 21844}, "64 KiB"),
+            ({str(i): b"x" for i in range(65)}, {}, "two-slot"),
+            ({"huge": b"x" * (16 * MODULE.CHUNK_BYTES + 1)}, {}, "supported size"),
+            ({"empty": b""}, {}, "supported size"),
+        ]
+        with mock.patch.object(MODULE.urllib.request, "urlopen") as send:
+            for data, pointer, error in cases:
+                with self.subTest(error=error), self.assertRaisesRegex(SystemExit, error):
+                    MODULE.stage_snapshot("a" * 40, None, data, "fixture", pointer)
+            send.assert_not_called()
+
+    def test_invalid_previous_slot_cannot_select_a_destination(self):
+        with self.assertRaisesRegex(SystemExit, "active slot"):
+            MODULE.plan_snapshot({"snapshot": {"slot": "invalid"}}, {"x": b"x"}, {})
+
+
 if __name__ == "__main__":
     unittest.main()

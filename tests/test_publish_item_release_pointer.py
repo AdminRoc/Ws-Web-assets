@@ -132,10 +132,28 @@ class ItemPointerTests(unittest.TestCase):
         ):
             self.assertTrue(MODULE.current_snapshot_healthy(active, {"wm-items.json": raw}))
 
+    def test_read_only_check_rejects_active_data_drift_without_touching_the_writer(self):
+        raw = b"pinned"
+        release = {"schema_version": 1, "source_repository": "Ws-Web", "artifacts": {"wm-items": {}}}
+        active = dict(release, assets_revision="a" * 40, generation="2", snapshot={"slot": "b", "files": {
+            "wm-items.json": {"start": 21, "count": 1, "sha256": MODULE.sha(raw)},
+        }})
+        with (mock.patch.object(MODULE, "current_pointer", return_value=active),
+              mock.patch.object(MODULE, "read_pinned_payloads", return_value=(release, {"wm-items.json": raw})) as pinned,
+              mock.patch.object(MODULE, "snapshot_file", side_effect=[raw, b"wrong"]),
+              mock.patch.object(MODULE, "stage_snapshot") as stage,
+              mock.patch.object(MODULE.urllib.request, "urlopen") as urlopen):
+            MODULE.main(["--verify-current"])
+            with self.assertRaisesRegex(SystemExit, "bytes differ"):
+                MODULE.main(["--verify-current"])
+        self.assertEqual(pinned.call_args_list, [mock.call(active["assets_revision"])] * 2)
+        stage.assert_not_called()
+        urlopen.assert_not_called()
+
 
     def test_actual_publisher_rebuilds_a_missing_file_without_writing_the_active_slot(self):
-        for fail_readback in (False, True):
-            with self.subTest(fail_readback=fail_readback), tempfile.TemporaryDirectory() as folder:
+        for failure_stage in ("none", "before-switch", "after-switch", "transient-after-switch"):
+            with self.subTest(failure_stage=failure_stage), tempfile.TemporaryDirectory() as folder:
                 raw = b"x" * MODULE.CHUNK_BYTES + b"tail"
                 new, old = "b" * 40, "a" * 40
                 release = {
@@ -153,13 +171,14 @@ class ItemPointerTests(unittest.TestCase):
                 chunks = {("a", 0): release_raw, ("a", 22): b"tail"}
                 writes = []
                 verified_catalog = False
+                active_reads = 0
                 root = pathlib.Path(folder)
                 descriptor = root / MODULE.RELEASE_PATH
                 descriptor.parent.mkdir(parents=True)
                 descriptor.write_bytes(release_raw)
 
                 def open_request(request, **kwargs):
-                    nonlocal observed, verified_catalog
+                    nonlocal observed, verified_catalog, active_reads
                     url = urlsplit(request.full_url)
                     if url.netloc == "raw.githubusercontent.com":
                         return Response(release_raw if url.path.endswith("/item-release.json") else raw)
@@ -182,10 +201,18 @@ class ItemPointerTests(unittest.TestCase):
                         writes.append("chunk")
                         return Response()
                     found = [chunks.get((slot, index)) for index in range(start, start + count)]
-                    if any(part is None for part in found) or (fail_readback and slot == "b" and count == 2):
+                    if any(part is None for part in found):
                         raise urllib.error.HTTPError(request.full_url, 404, "missing", {}, None)
                     payload = b"".join(found)
                     if slot == "b" and count == 2:
+                        if observed["generation"] == "1" and failure_stage == "before-switch":
+                            raise urllib.error.HTTPError(request.full_url, 404, "missing", {}, None)
+                        if observed["generation"] == "2":
+                            active_reads += 1
+                            if failure_stage == "after-switch" or (
+                                failure_stage == "transient-after-switch" and active_reads == 1
+                            ):
+                                raise urllib.error.HTTPError(request.full_url, 404, "missing", {}, None)
                         verified_catalog = payload == raw
                     return Response(payload)
 
@@ -195,14 +222,19 @@ class ItemPointerTests(unittest.TestCase):
                       mock.patch.object(MODULE.urllib.request, "urlopen", side_effect=open_request),
                       mock.patch.object(MODULE.time, "sleep"),
                       mock.patch.dict(MODULE.os.environ, {"GITHUB_RUN_ID": "2", "KV_WRITE_TOKEN": "fixture"})):
-                    if fail_readback:
+                    if failure_stage == "before-switch":
                         with self.assertRaisesRegex(SystemExit, "snapshot readback mismatch"):
+                            MODULE.main()
+                    elif failure_stage == "after-switch":
+                        with self.assertRaisesRegex(SystemExit, "active snapshot readback"):
                             MODULE.main()
                     else:
                         MODULE.main()
                 self.assertIn("chunk", writes)
-                self.assertEqual("pointer" in writes, not fail_readback)
-                self.assertEqual(observed["generation"], "1" if fail_readback else "2")
+                self.assertEqual(writes.count("pointer"), int(failure_stage != "before-switch"))
+                self.assertEqual(observed["generation"], "1" if failure_stage == "before-switch" else "2")
+                self.assertEqual(active_reads, {"none": 1, "before-switch": 0,
+                                               "after-switch": 2, "transient-after-switch": 2}[failure_stage])
                 self.assertEqual({key: val for key, val in chunks.items() if key[0] == "a"},
                                  {("a", 0): release_raw, ("a", 22): b"tail"})
 

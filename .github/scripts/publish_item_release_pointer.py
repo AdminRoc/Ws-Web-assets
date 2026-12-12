@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Publish a verified, bounded Item snapshot to EdgeOne Makers KV."""
+import argparse
 import base64
 import hashlib
 import json
@@ -81,12 +82,12 @@ def verify_pointer_after_write(expected, attempts=10, delay=3):
                 raise
         else:
             if actual == expected:
-                return
+                return actual
             if actual and dict(actual, snapshot={
                 key: value for key, value in (actual.get("snapshot") or {}).items()
                 if key != "switched_at"
             }) == expected:
-                return
+                return actual
         if attempt + 1 < attempts:
             time.sleep(delay * (attempt + 1))
     raise SystemExit("Item release pointer readback mismatch after bounded verification")
@@ -155,6 +156,22 @@ def current_snapshot_healthy(previous, payloads):
             raise SystemExit("Active pointer changed during snapshot verification") from None
         print(f"{error}; rebuilding the complete release in the inactive slot.", flush=True)
         return False
+
+
+def verify_published_snapshot(expected, payloads):
+    active = verify_pointer_after_write(expected)
+    try:
+        verify_current_snapshot(active, payloads)
+        return
+    except ActiveSnapshotDamage:
+        if current_pointer() != active:
+            raise SystemExit("Active pointer changed during post-switch verification") from None
+
+    time.sleep(11)
+    try:
+        verify_current_snapshot(active, payloads)
+    except ActiveSnapshotDamage as error:
+        raise SystemExit(f"Item active snapshot readback failed after pointer publication: {error}") from None
 
 
 def stage_snapshot(commit, previous, payloads, token):
@@ -233,14 +250,15 @@ def verify_remote_head(commit):
         raise SystemExit("Candidate release is not the current remote main; refusing pointer publication")
 
 
-def main():
-    commit = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True, timeout=10).strip()
-    if len(commit) != 40 or any(c not in "0123456789abcdef" for c in commit):
+def read_pinned_payloads(commit, release_raw=None):
+    if not isinstance(commit, str) or len(commit) != 40 or any(c not in "0123456789abcdef" for c in commit):
         raise SystemExit("Invalid assets commit SHA")
-    verify_remote_head(commit)
 
-    release_raw = (ROOT / RELEASE_PATH).read_bytes()
-    release = json.loads(release_raw.decode("utf-8"))
+    raw_base = f"https://raw.githubusercontent.com/{REPOSITORY}/{commit}/"
+    remote_release = get(raw_base + RELEASE_PATH)
+    if release_raw is not None and remote_release != release_raw:
+        raise SystemExit("Pinned raw item release differs from the pushed release")
+    release = json.loads(remote_release.decode("utf-8"))
     if release.get("schema_version") != 1 or release.get("source_repository") != "Ws-Web":
         raise SystemExit("Item release schema or source repository mismatch")
     if release.get("assets_release_path") != RELEASE_PATH:
@@ -249,10 +267,6 @@ def main():
     if not isinstance(artifacts, dict) or not artifacts:
         raise SystemExit("Item release has no declared artifacts")
 
-    raw_base = f"https://raw.githubusercontent.com/{REPOSITORY}/{commit}/"
-    remote_release = get(raw_base + RELEASE_PATH)
-    if remote_release != release_raw:
-        raise SystemExit("Pinned raw item release differs from the pushed release")
     payloads = {"item-release.json": remote_release}
     for name, artifact in sorted(artifacts.items()):
         path = artifact.get("path")
@@ -264,6 +278,32 @@ def main():
         if len(raw) != expected_bytes or sha(raw) != expected_sha.lower():
             raise SystemExit("Pinned raw item artifact mismatch: " + path)
         payloads[path.removeprefix("data/item/")] = raw
+    return release, payloads
+
+
+def main(argv=()):
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--verify-current", action="store_true",
+                        help="Read the live pointer and all its public bytes against pinned Git, without writing.")
+    args = parser.parse_args(argv)
+    if args.verify_current:
+        active = current_pointer()
+        if not isinstance(active, dict):
+            raise SystemExit("No active Item release pointer")
+        generation = str(active.get("generation", ""))
+        if not generation.isascii() or not generation.isdecimal():
+            raise SystemExit("Active Item release generation is invalid")
+        release, payloads = read_pinned_payloads(active.get("assets_revision"))
+        if immutable_identity(active) != immutable_identity(release):
+            raise SystemExit("Active Item pointer differs from its pinned Git release")
+        verify_current_snapshot(active, payloads)
+        print(f"Public Item snapshot verified: commit={active['assets_revision']} "
+              f"generation={generation} slot={active['snapshot']['slot']} files={len(payloads)}")
+        return
+
+    commit = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True, timeout=10).strip()
+    verify_remote_head(commit)
+    release, payloads = read_pinned_payloads(commit, (ROOT / RELEASE_PATH).read_bytes())
 
     pointer = dict(release)
     pointer["assets_revision"] = commit
@@ -302,9 +342,9 @@ def main():
             response.read()
     except Exception as error:
         print("Pointer write response was inconclusive; checking readback without replay: " + type(error).__name__, file=sys.stderr)
-    verify_pointer_after_write(pointer)
-    print(f"ITEM RELEASE POINTER OK commit={commit} release_id={pointer['release_id']} files_checked={len(artifacts)}")
+    verify_published_snapshot(pointer, payloads)
+    print(f"ITEM RELEASE POINTER OK commit={commit} release_id={pointer['release_id']} files_checked={len(payloads)}")
 
 
 if __name__ == "__main__":
-    main()
+    main(sys.argv[1:])

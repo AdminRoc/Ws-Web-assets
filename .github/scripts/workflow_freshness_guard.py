@@ -80,6 +80,14 @@ def select_latest_producer_success(
             raise ValueError(f"completed workflow run is missing producer job {producer_job!r}")
         conclusion = job.get("conclusion")
         if run.get("conclusion") == "success" and conclusion == "success":
+            if producer_job == "build":
+                producer = [step for step in job.get("steps", []) if step.get("name") ==
+                            "Build and publish only the contracted item sources to Ws-Web"]
+                if len(producer) != 1 or producer[0].get("conclusion") not in {"success", "skipped"}:
+                    raise ValueError("Item producer step was not verifiable")
+                if producer[0]["conclusion"] == "skipped":
+                    # Verified delivery of a previous release is not a fresh build.
+                    return None
             return run
         if conclusion in {"failure", "cancelled", "timed_out", "action_required"}:
             # A failed/cancelled producer must be retried; older success cannot hide it.

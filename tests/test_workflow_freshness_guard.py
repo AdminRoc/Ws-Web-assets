@@ -63,15 +63,34 @@ class WorkflowFreshnessGuardTests(unittest.TestCase):
         completed = {"id": 1, "conclusion": "success", "updated_at": "2026-10-01T11:00:00Z"}
         jobs = {
             2: [{"name": "build", "conclusion": "skipped"}],
-            1: [{"name": "build", "conclusion": "success"}],
+            1: [{"name": "build", "conclusion": "success", "steps": [
+                {"name": "Build and publish only the contracted item sources to Ws-Web", "conclusion": "success"},
+            ]}],
         }
         result = select_latest_producer_success([skipped, completed], lambda run: jobs[run["id"]], "build")
         self.assertEqual(result, completed)
 
+    def test_verified_hold_is_not_a_fresh_build_and_does_not_scan_older_runs(self):
+        held = {"id": 2, "conclusion": "success"}
+        older = {"id": 1, "conclusion": "success"}
+        step = {"name": "Build and publish only the contracted item sources to Ws-Web", "conclusion": "skipped"}
+        job = {"name": "build", "conclusion": "success", "steps": [step]}
+        def jobs(run):
+            self.assertEqual(run, held)
+            return [job]
+        self.assertIsNone(select_latest_producer_success([held, older], jobs, "build"))
+        step["conclusion"] = "success"
+        self.assertEqual(select_latest_producer_success([held], jobs, "build"), held)
+        job["steps"] = []
+        with self.assertRaisesRegex(ValueError, "not verifiable"):
+            select_latest_producer_success([held], jobs, "build")
+
     def test_cancelled_before_job_creation_does_not_hide_last_producer_success(self):
         cancelled_before_start = {"id": 3, "conclusion": "cancelled"}
         completed = {"id": 2, "conclusion": "success", "updated_at": "2026-10-01T10:00:00Z"}
-        jobs = {3: [], 2: [{"name": "build", "conclusion": "success"}]}
+        jobs = {3: [], 2: [{"name": "build", "conclusion": "success", "steps": [
+            {"name": "Build and publish only the contracted item sources to Ws-Web", "conclusion": "success"},
+        ]}]}
         result = select_latest_producer_success(
             [cancelled_before_start, completed], lambda run: jobs[run["id"]], "build"
         )

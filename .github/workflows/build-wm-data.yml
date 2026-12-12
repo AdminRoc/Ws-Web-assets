@@ -71,7 +71,29 @@ jobs:
       - name: Test independent post-push receipts
         run: python3 -B -m unittest discover -s tests -p test_item_followup_dispatch.py
 
+      - name: Test reviewed input handling and freshness
+        run: |
+          python3 -B -m unittest discover -s tests -p test_item_release_hold.py
+          python3 -B -m unittest discover -s tests -p test_workflow_freshness_guard.py
+
+      - name: Read official drop input once
+        id: source
+        timeout-minutes: 5
+        run: |
+          set -euo pipefail
+          curl --fail --show-error --location --retry 3 --retry-max-time 180 \
+            --connect-timeout 15 --max-time 60 --output "$RUNNER_TEMP/droptables.html" \
+            'https://www.warframe.com/droptables'
+          test -s "$RUNNER_TEMP/droptables.html"
+
+      - name: Check for a reviewed source conflict and verify retained delivery
+        id: input_check
+        timeout-minutes: 6
+        run: python3 -B .github/scripts/item_release_hold.py --input "$RUNNER_TEMP/droptables.html"
+
       - name: Build and publish only the contracted item sources to Ws-Web
+        id: producer
+        if: steps.input_check.outputs.produce == 'true'
         env:
           GH_TOKEN: ${{ secrets.PRIVATE_REPO_PAT }}
         run: |
@@ -85,10 +107,6 @@ jobs:
           test "$(git -C _private rev-parse HEAD)" = 6cef4de09adb8e103dbeef45fab99686df76c7c1
 
           python3 -m unittest discover -s _private/tests -p 'test_build_*.py' -v
-          curl --fail --show-error --location --retry 3 --retry-all-errors \
-            --connect-timeout 15 --max-time 60 --output "$RUNNER_TEMP/droptables.html" \
-            'https://www.warframe.com/droptables'
-          test -s "$RUNNER_TEMP/droptables.html"
 
           mkdir -p _ws_web/.github/scripts
           cp _private/.github/scripts/build_wm_items.py \
@@ -207,3 +225,8 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
           python3 ../.github/scripts/dispatch_item_followups.py \
             "$source_sha" "$wm_sha" "$wm_bytes" "$drops_sha" "$drops_bytes"
+
+      - name: Verify live delivery after an input or producer failure
+        if: failure() && (steps.source.outcome == 'failure' || steps.producer.outcome == 'failure')
+        timeout-minutes: 6
+        run: python3 -B .github/scripts/item_release_hold.py

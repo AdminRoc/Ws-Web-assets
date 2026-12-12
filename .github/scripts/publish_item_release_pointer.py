@@ -284,24 +284,29 @@ def read_pinned_payloads(commit, release_raw=None):
     return release, payloads
 
 
+def read_active_release():
+    active = current_pointer()
+    if not isinstance(active, dict):
+        raise SystemExit("No active Item release pointer")
+    generation = str(active.get("generation", ""))
+    if not generation.isascii() or not generation.isdecimal():
+        raise SystemExit("Active Item release generation is invalid")
+    release, payloads = read_pinned_payloads(active.get("assets_revision"))
+    if immutable_identity(active) != immutable_identity(release):
+        raise SystemExit("Active Item pointer differs from its pinned Git release")
+    return active, payloads
+
+
 def main(argv=()):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--verify-current", action="store_true",
                         help="Read the live pointer and all its public bytes against pinned Git, without writing.")
     args = parser.parse_args(argv)
     if args.verify_current:
-        active = current_pointer()
-        if not isinstance(active, dict):
-            raise SystemExit("No active Item release pointer")
-        generation = str(active.get("generation", ""))
-        if not generation.isascii() or not generation.isdecimal():
-            raise SystemExit("Active Item release generation is invalid")
-        release, payloads = read_pinned_payloads(active.get("assets_revision"))
-        if immutable_identity(active) != immutable_identity(release):
-            raise SystemExit("Active Item pointer differs from its pinned Git release")
+        active, payloads = read_active_release()
         verify_current_snapshot(active, payloads)
         print(f"Public Item snapshot verified: commit={active['assets_revision']} "
-              f"generation={generation} slot={active['snapshot']['slot']} files={len(payloads)}")
+              f"generation={active['generation']} slot={active['snapshot']['slot']} files={len(payloads)}")
         return
 
     commit = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True, timeout=10).strip()

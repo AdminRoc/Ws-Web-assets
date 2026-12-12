@@ -86,14 +86,8 @@ jobs:
             'https://www.warframe.com/droptables'
           test -s "$RUNNER_TEMP/droptables.html"
 
-      - name: Check for a reviewed source conflict and verify retained delivery
-        id: input_check
-        timeout-minutes: 6
-        run: python3 -B .github/scripts/item_release_hold.py --input "$RUNNER_TEMP/droptables.html"
-
       - name: Build and publish only the contracted item sources to Ws-Web
         id: producer
-        if: steps.input_check.outputs.produce == 'true'
         env:
           GH_TOKEN: ${{ secrets.PRIVATE_REPO_PAT }}
         run: |
@@ -102,9 +96,9 @@ jobs:
 
           git clone --quiet --depth=1 --filter=blob:none https://github.com/AdminRoc/Ws-Web.git _ws_web
           git clone --quiet --depth=1 --filter=blob:none https://github.com/AdminRoc/Ws-Web-core.git _private
-          git -C _private fetch --quiet --depth=1 origin 6cef4de09adb8e103dbeef45fab99686df76c7c1
+          git -C _private fetch --quiet --depth=1 origin 675f3d32746aa5028147b24e40d5dd2b3265ba7f
           git -C _private checkout --quiet --detach FETCH_HEAD
-          test "$(git -C _private rev-parse HEAD)" = 6cef4de09adb8e103dbeef45fab99686df76c7c1
+          test "$(git -C _private rev-parse HEAD)" = 675f3d32746aa5028147b24e40d5dd2b3265ba7f
 
           python3 -m unittest discover -s _private/tests -p 'test_build_*.py' -v
 

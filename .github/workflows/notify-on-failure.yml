@@ -42,7 +42,7 @@ jobs:
               `- 分支：${run.head_branch}\n` +
               `- 提交：${run.head_sha}\n` +
               `- 时间：${run.updated_at}\n\n` +
-              `请查看运行日志定位原因。若只是暂时故障，可在 Actions 页面 Re-run；若已推送代码修复，请用新提交发起一次运行。确认通过后关闭本 Issue。`;
+              `先确认失败步骤。若日志中出现推送或指针写入，先读回远端 Git、活动指针和对应产物，再决定如何恢复。采集或校验在发布前失败时，本轮发布未完成，当前站点版本以读回为准。按实际阶段核验恢复后关闭本 Issue。`;
             // 同名 open issue 已存在则追加评论，否则新建——避免每次失败都堆一个新 Issue。
             const existing = await github.rest.issues.listForRepo({
               owner: context.repo.owner, repo: context.repo.repo,

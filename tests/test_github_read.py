@@ -5,7 +5,7 @@ from email.utils import formatdate
 from pathlib import Path
 import sys
 import unittest
-from unittest.mock import Mock, patch
+from unittest.mock import Mock, call, patch
 from urllib.error import HTTPError, URLError
 from urllib.request import Request
 
@@ -54,6 +54,14 @@ class GitHubReadTests(unittest.TestCase):
             github_read.bounded_read(read, "producer history", 200)
         read.assert_called_once_with(12)
         sleep.assert_not_called()
+
+    @patch.object(github_read.time, "sleep")
+    @patch.object(github_read.time, "monotonic", return_value=100)
+    def test_secondary_limits_keep_backing_off_even_with_a_repeated_header(self, _clock, sleep):
+        limited = github_read.ReadFailure("secondary-rate-limit", 429, 20, retry_after=20)
+        read = Mock(side_effect=[limited, limited, {"ready": True}])
+        self.assertEqual(github_read.bounded_read(read, "producer history", 200), {"ready": True})
+        self.assertEqual(sleep.call_args_list, [call(20), call(40)])
 
     @patch.object(github_read.time, "sleep")
     @patch.object(github_read.time, "monotonic", return_value=100)

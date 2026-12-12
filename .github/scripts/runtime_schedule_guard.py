@@ -2,12 +2,12 @@
 
 from __future__ import annotations
 
-import json
 import os
 import sys
 from datetime import datetime, timedelta, timezone
-from urllib.error import HTTPError, URLError
-from urllib.request import Request, urlopen
+from urllib.request import Request
+
+from github_read import bounded_read, json_once, monotonic_deadline
 
 
 SCHEDULE_TARGETS = {
@@ -93,7 +93,7 @@ def should_run_capture(
     return True, f"no successful {target} producer run exists on this UTC date"
 
 
-def api_json(url: str, token: str) -> dict:
+def api_json(url: str, token: str, deadline: float, stage: str) -> dict:
     request = Request(
         url,
         headers={
@@ -103,8 +103,7 @@ def api_json(url: str, token: str) -> dict:
             "User-Agent": "Ws-Web-assets-runtime-schedule-guard",
         },
     )
-    with urlopen(request, timeout=20) as response:
-        return json.loads(response.read().decode("utf-8"))
+    return bounded_read(lambda seconds: json_once(request, seconds), stage, deadline)
 
 
 def recent_target_runs(repository: str, api_url: str, token: str, workflow_file: str) -> list[dict]:
@@ -112,7 +111,7 @@ def recent_target_runs(repository: str, api_url: str, token: str, workflow_file:
         f"{api_url.rstrip('/')}/repos/{repository}/actions/workflows/"
         f"{workflow_file}/runs?per_page=100"
     )
-    document = api_json(url, token)
+    document = api_json(url, token, monotonic_deadline(100), 'Assets runtime history')
     runs = document.get("workflow_runs") if isinstance(document, dict) else None
     if not isinstance(runs, list) or any(not isinstance(run, dict) for run in runs):
         raise ValueError("GitHub Actions API returned an invalid workflow-run list")
@@ -162,7 +161,10 @@ def main() -> int:
             datetime.now(timezone.utc),
             os.environ.get("CURRENT_RUN_ID", ""),
         )
-    except (HTTPError, URLError, TimeoutError, OSError, ValueError, KeyError, TypeError) as error:
+    except RuntimeError as error:
+        print(f"::error::Could not verify runtime schedule ({error})")
+        return 1
+    except (OSError, ValueError, KeyError, TypeError) as error:
         print(f"::error::Could not verify runtime-data freshness ({type(error).__name__})")
         return 1
 

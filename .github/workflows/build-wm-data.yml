@@ -26,6 +26,7 @@ permissions:
 jobs:
   schedule_guard:
     runs-on: ubuntu-latest
+    timeout-minutes: 3
     permissions:
       actions: read
       contents: read

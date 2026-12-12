@@ -2,12 +2,12 @@
 
 from __future__ import annotations
 
-import json
 import os
 import sys
 from datetime import datetime, timedelta, timezone
-from urllib.error import HTTPError, URLError
-from urllib.request import Request, urlopen
+from urllib.request import Request
+
+from github_read import bounded_read, json_once, monotonic_deadline
 
 
 def is_periodic_event(event_name: str, fallback_input: str) -> bool:
@@ -47,7 +47,7 @@ def should_run_capture(
     return True, f"last completed producer success is at least {int(min_age.total_seconds() // 60)} minutes old"
 
 
-def api_json(url: str, token: str) -> dict:
+def api_json(url: str, token: str, deadline: float, stage: str) -> dict:
     request = Request(
         url,
         headers={
@@ -57,8 +57,7 @@ def api_json(url: str, token: str) -> dict:
             "User-Agent": "Ws-Web-assets-workflow-freshness-guard",
         },
     )
-    with urlopen(request, timeout=20) as response:
-        return json.loads(response.read().decode("utf-8"))
+    return bounded_read(lambda seconds: json_once(request, seconds), stage, deadline)
 
 
 def select_latest_producer_success(
@@ -93,15 +92,22 @@ def latest_producer_success(
     repository: str, api_url: str, token: str, workflow_file: str, producer_job: str
 ) -> dict | None:
     base = f"{api_url.rstrip('/')}/repos/{repository}/actions"
+    deadline = monotonic_deadline(100)
     document = api_json(
-        f"{base}/workflows/{workflow_file}/runs?status=completed&per_page=30", token
+        f"{base}/workflows/{workflow_file}/runs?status=completed&per_page=30",
+        token, deadline, "Assets producer history",
     )
     runs = document.get("workflow_runs") if isinstance(document, dict) else None
     if not isinstance(runs, list) or any(not isinstance(run, dict) for run in runs):
         raise ValueError("GitHub Actions API returned an invalid workflow-run list")
 
     def jobs_for_run(run: dict) -> list[dict]:
-        response = api_json(f"{base}/runs/{run['id']}/jobs?per_page=100", token)
+        run_id, attempt = run.get("id"), run.get("run_attempt")
+        if type(run_id) is not int or type(attempt) is not int or min(run_id, attempt) < 1:
+            raise ValueError("Assets history has an invalid run ID or attempt")
+        response = api_json(
+            f"{base}/runs/{run_id}/attempts/{attempt}/jobs?per_page=100", token, deadline, "Assets attempt jobs"
+        )
         jobs = response.get("jobs") if isinstance(response, dict) else None
         if not isinstance(jobs, list):
             raise ValueError("GitHub Actions API returned an invalid job list")
@@ -144,7 +150,10 @@ def main() -> int:
         run_capture, reason = should_run_capture(
             event_name, fallback_input, latest, datetime.now(timezone.utc), min_age
         )
-    except (HTTPError, URLError, TimeoutError, OSError, ValueError, KeyError, TypeError) as error:
+    except RuntimeError as error:
+        print(f"::error::Could not verify the last producer success ({error})")
+        return 1
+    except (OSError, ValueError, KeyError, TypeError) as error:
         # Never start a producer when recency cannot be established.
         print(f"::error::Could not verify the last producer success ({type(error).__name__})")
         return 1

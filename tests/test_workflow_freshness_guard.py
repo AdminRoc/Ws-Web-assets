@@ -102,7 +102,7 @@ class WorkflowFreshnessGuardTests(unittest.TestCase):
 
     @patch("workflow_freshness_guard.api_json")
     def test_queries_workflow_runs_and_producer_job(self, api_json):
-        run = {"id": 123, "conclusion": "success", "updated_at": "2026-10-01T11:00:00Z"}
+        run = {"id": 123, "run_attempt": 2, "conclusion": "success", "updated_at": "2026-10-01T11:00:00Z"}
         api_json.side_effect = [
             {"workflow_runs": [run]},
             {"jobs": [{"name": "publish", "conclusion": "success"}]},
@@ -113,7 +113,7 @@ class WorkflowFreshnessGuardTests(unittest.TestCase):
         self.assertEqual(found, run)
         self.assertEqual(
             api_json.call_args_list[1].args[0],
-            "https://api.github.com/repos/AdminRoc/Ws-Web-assets/actions/runs/123/jobs?per_page=100",
+            "https://api.github.com/repos/AdminRoc/Ws-Web-assets/actions/runs/123/attempts/2/jobs?per_page=100",
         )
 
 

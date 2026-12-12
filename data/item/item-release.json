@@ -89,11 +89,11 @@
     },
     "icon-manifest": {
       "path": "manifest.json",
-      "sha256": "4367113f48eee69e71f7d19423d2c1123ae6d3fbf2f46b761768e0f79cb8f2db",
-      "bytes": 223284,
+      "sha256": "4a84dc5dda91637e2318d2fe7c9dbfa80dbd2a98c4aa2dce310885266083268d",
+      "bytes": 223625,
       "delivery": "raw-only",
       "kv_key": "manifest_json"
     }
   },
-  "release_id": "f10ae15604f9da8bc1462f2c7d6df807fe990ca6"
+  "release_id": "80aaa92c5d74922f55549339bbd3ccd73659cedf"
 }

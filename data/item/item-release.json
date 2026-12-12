@@ -47,8 +47,8 @@
     },
     "item-i18n-harvest": {
       "path": "data/item/item-i18n-harvest.json",
-      "sha256": "cbd5060d25d97e053f778ed6e42b053856c94d72129d2185cfa9209e03b2f288",
-      "bytes": 230390,
+      "sha256": "de85ff26b27a7826e0acf6c6b4f8f1d605ce8483040341532ec8e7fb2ea75dcc",
+      "bytes": 230494,
       "delivery": "raw-only",
       "kv_key": "item_i18n_harvest_json"
     },
@@ -95,5 +95,5 @@
       "kv_key": "manifest_json"
     }
   },
-  "release_id": "c6046764563f2cb051871f575cf28ea14178384c"
+  "release_id": "e6d567f91c2b4189a4a29382775cbcef04261e38"
 }

@@ -85,11 +85,15 @@ class ItemPointerTests(unittest.TestCase):
 
     @mock.patch.object(MODULE.time, "sleep")
     @mock.patch.object(MODULE.urllib.request, "urlopen")
-    def test_get_does_not_retry_not_found(self, urlopen, _sleep):
-        urlopen.side_effect = urllib.error.HTTPError("https://example.test", 404, "missing", {}, None)
-        with self.assertRaises(urllib.error.HTTPError):
-            MODULE.get("https://example.test", attempts=4, delay=0)
-        urlopen.assert_called_once()
+    def test_get_stops_on_missing_data_or_quota_rejection(self, urlopen, sleep):
+        for status in (404, 429, 509):
+            with self.subTest(status=status):
+                urlopen.reset_mock()
+                urlopen.side_effect = urllib.error.HTTPError("https://example.test", status, "rejected", {}, None)
+                with self.assertRaises(urllib.error.HTTPError):
+                    MODULE.get("https://example.test", attempts=4, delay=0)
+                urlopen.assert_called_once()
+        sleep.assert_not_called()
 
 
     @mock.patch.object(MODULE.time, "sleep")
@@ -152,7 +156,7 @@ class ItemPointerTests(unittest.TestCase):
 
 
     def test_actual_publisher_rebuilds_a_missing_file_without_writing_the_active_slot(self):
-        for failure_stage in ("none", "before-switch", "after-switch", "transient-after-switch"):
+        for failure_stage in ("none", "before-switch", "throttled-staging", "after-switch", "transient-after-switch"):
             with self.subTest(failure_stage=failure_stage), tempfile.TemporaryDirectory() as folder:
                 raw = b"x" * MODULE.CHUNK_BYTES + b"tail"
                 new, old = "b" * 40, "a" * 40
@@ -207,6 +211,8 @@ class ItemPointerTests(unittest.TestCase):
                     if slot == "b" and count == 2:
                         if observed["generation"] == "1" and failure_stage == "before-switch":
                             raise urllib.error.HTTPError(request.full_url, 404, "missing", {}, None)
+                        if observed["generation"] == "1" and failure_stage == "throttled-staging":
+                            raise urllib.error.HTTPError(request.full_url, 429, "limited", {"Retry-After": "300"}, None)
                         if observed["generation"] == "2":
                             active_reads += 1
                             if failure_stage == "after-switch" or (
@@ -225,16 +231,23 @@ class ItemPointerTests(unittest.TestCase):
                     if failure_stage == "before-switch":
                         with self.assertRaisesRegex(SystemExit, "snapshot readback mismatch"):
                             MODULE.main()
+                    elif failure_stage == "throttled-staging":
+                        with self.assertRaises(urllib.error.HTTPError) as error:
+                            MODULE.main()
+                        self.assertEqual(error.exception.code, 429)
                     elif failure_stage == "after-switch":
                         with self.assertRaisesRegex(SystemExit, "active snapshot readback"):
                             MODULE.main()
                     else:
                         MODULE.main()
                 self.assertIn("chunk", writes)
-                self.assertEqual(writes.count("pointer"), int(failure_stage != "before-switch"))
-                self.assertEqual(observed["generation"], "1" if failure_stage == "before-switch" else "2")
-                self.assertEqual(active_reads, {"none": 1, "before-switch": 0,
+                did_switch = failure_stage not in ("before-switch", "throttled-staging")
+                self.assertEqual(writes.count("pointer"), int(did_switch))
+                self.assertEqual(observed["generation"], "2" if did_switch else "1")
+                self.assertEqual(active_reads, {"none": 1, "before-switch": 0, "throttled-staging": 0,
                                                "after-switch": 2, "transient-after-switch": 2}[failure_stage])
+                if failure_stage == "throttled-staging":
+                    self.assertEqual(writes, ["chunk", "chunk", "chunk"])
                 self.assertEqual({key: val for key, val in chunks.items() if key[0] == "a"},
                                  {("a", 0): release_raw, ("a", 22): b"tail"})
 

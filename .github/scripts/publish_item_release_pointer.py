@@ -22,6 +22,7 @@ ENDPOINT = "https://item.wfspeed.run"
 KEY = "item_release_meta"
 CHUNK_BYTES = 512 * 1024
 SLOT_CHUNKS = 64
+REJECTED_WRITES = (400, 401, 403, 409, 413, 429, 509)
 
 
 class ActiveSnapshotDamage(SystemExit):
@@ -39,7 +40,7 @@ def get(url, timeout=45, attempts=4, delay=2):
             with urllib.request.urlopen(request, timeout=timeout) as response:
                 return response.read()
         except urllib.error.HTTPError as error:
-            if error.code < 500 or attempt + 1 == attempts:
+            if error.code < 500 or error.code == 509 or attempt + 1 == attempts:
                 raise
         except (urllib.error.URLError, TimeoutError, socket.timeout):
             if attempt + 1 == attempts:
@@ -75,7 +76,7 @@ def verify_pointer_after_write(expected, attempts=10, delay=3):
         try:
             actual = current_pointer()
         except urllib.error.HTTPError as error:
-            if error.code < 500 or attempt + 1 == attempts:
+            if error.code < 500 or error.code == 509 or attempt + 1 == attempts:
                 raise
         except (urllib.error.URLError, TimeoutError, socket.timeout):
             if attempt + 1 == attempts:
@@ -204,7 +205,7 @@ def stage_snapshot(commit, previous, payloads, token):
                 break
             except (urllib.error.URLError, TimeoutError) as error:
                 code = getattr(error, "code", None)
-                if code in (400, 401, 403, 409, 413, 429, 509):
+                if code in REJECTED_WRITES:
                     raise
                 print(f"Chunk {index} write response inconclusive ({code}); verifying before any retry", file=sys.stderr)
                 time.sleep(5)
@@ -225,6 +226,9 @@ def stage_snapshot(commit, previous, payloads, token):
                 actual = snapshot_file(commit, slot, file)
                 if len(actual) == len(raw) and sha(actual) == file["sha256"]:
                     break
+            except urllib.error.HTTPError as error:
+                if error.code != 404 and (error.code < 500 or error.code == 509):
+                    raise
             except (urllib.error.URLError, TimeoutError):
                 pass
             if attempt == 6:
@@ -341,6 +345,8 @@ def main(argv=()):
         with urllib.request.urlopen(request, timeout=30) as response:
             response.read()
     except Exception as error:
+        if isinstance(error, urllib.error.HTTPError) and error.code in REJECTED_WRITES:
+            raise
         print("Pointer write response was inconclusive; checking readback without replay: " + type(error).__name__, file=sys.stderr)
     verify_published_snapshot(pointer, payloads)
     print(f"ITEM RELEASE POINTER OK commit={commit} release_id={pointer['release_id']} files_checked={len(payloads)}")

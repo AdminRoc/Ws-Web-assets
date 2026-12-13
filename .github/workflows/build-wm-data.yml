@@ -100,7 +100,9 @@ jobs:
           git -C _private checkout --quiet --detach FETCH_HEAD
           test "$(git -C _private rev-parse HEAD)" = a5bb05a0b93d27fe0710c7b0d19dcef2dc3616af
 
-          python3 -m unittest discover -s _private/tests -p 'test_build_*.py' -v
+          # Keep simulated gaps and restorations out of the production log.
+          # unittest replays buffered output if a test fails.
+          python3 -m unittest discover -s _private/tests -p 'test_build_*.py' -v -b
 
           mkdir -p _ws_web/.github/scripts
           cp _private/.github/scripts/build_wm_items.py \

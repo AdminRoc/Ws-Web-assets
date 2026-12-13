@@ -1,0 +1,3 @@
+# Keep the signed-off Item release and its declared JSON payloads byte-stable on Windows.
+/manifest.json text eol=lf
+/data/item/**/*.json text eol=lf

@@ -61,8 +61,8 @@
     },
     "auction-weapons-riven": {
       "path": "data/item/auction-dicts/auction-weapons-riven.json",
-      "sha256": "7dd41587658a6d80cddbcd57f3846b4891631ff84accd5934a77a0b7b3994c32",
-      "bytes": 244600,
+      "sha256": "9879c0b3a64ebb3a7d1766cc0b3692f5367ee81e9c5363c22401d98987b46745",
+      "bytes": 246204,
       "delivery": "raw-only",
       "kv_key": "auction_weapons_riven_json"
     },
@@ -95,5 +95,5 @@
       "kv_key": "manifest_json"
     }
   },
-  "release_id": "e6d567f91c2b4189a4a29382775cbcef04261e38"
+  "release_id": "47c5468a1b68978338b32c118a49ba32a47efc62"
 }

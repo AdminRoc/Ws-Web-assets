@@ -1,3 +1,5 @@
+import os
+from hashlib import sha256
 import sys
 import unittest
 from pathlib import Path
@@ -81,6 +83,106 @@ class ItemConsumerLoaderTests(unittest.TestCase):
             self.verify()
 
 
+def embedded(loader, workspace):
+    return (
+        f'<script data-item-source="/js/item-release-loader.js">\n'
+        f'window.installItemReleaseLoader = function () {{\n{loader}\n}};\n</script>\n'
+        f'<script data-item-source="/js/item-workspace.js">\n{workspace}\n</script>\n'
+        '<script>const loader = window.ITWorkspace.loadArtifactLoader();</script>'
+    )
+
+
+class EmbeddedConsumerTests(unittest.TestCase):
+    def setUp(self):
+        self.loader = '\n'.join(f'check("{g}");' for g in RELEASE_GUARDS)
+        self.method = (
+            'function loadArtifactLoader() {\n'
+            '    if (typeof window.installItemReleaseLoader === "function") {\n'
+            '      window.installItemReleaseLoader();\n'
+            '      return window.itFetch;\n'
+            '    }\n'
+            f'    {bootstrap(LOADER)}\n  }}'
+        )
+        self.workspace = (
+            f'(function () {{\n  {self.method}\n'
+            '  window.ITWorkspace = { loadArtifactLoader, select };\n})();'
+        )
+        self.page = embedded(self.loader, self.workspace)
+        self.calls = []
+
+    def read(self, url, root):
+        self.calls.append(url)
+        return {ROOT+'index.html': self.page, ROOT+'item.html': self.second}[url]
+
+    def check(self, second, loader=None, method=None):
+        # Only the compact synthetic pair is trusted here. The optional checkout
+        # test below exercises the production digests without mocks.
+        self.second = second
+        def digest(s):
+            return sha256(s.strip().encode()).hexdigest()
+        pair = (digest(loader or self.loader), digest(method or self.method))
+        with patch('verify_item_consumer_loader.REVIEWED_INLINE', {pair}):
+            return verify(ROOT, self.read)
+
+    def test_local_loader_is_lazy_and_does_not_require_the_legacy_url(self):
+        self.assertIn('inline', self.check(self.page.replace('\n', '\r\n')))
+        self.assertEqual(self.calls, [ROOT+'index.html', ROOT+'item.html'])
+
+    def test_rejects_hidden_missing_duplicate_or_hybrid_loaders(self):
+        loader, workspace = self.page.split('</script>', 1)
+        for bad in (
+            '<!-- '+self.page+' -->', '<template>'+self.page+'</template>',
+            '<textarea>'+self.page+'</textarea>', '<noscript>'+self.page+'</noscript>',
+            self.page.replace('<script ', '<script type="application/json" ', 1),
+            self.page.replace('<script ', '<script nomodule ', 1),
+            self.page.replace('<script ', '<script src="/unused.js" ', 1),
+            self.page.replace('data-item-source=', 'data-bogus=', 1),
+            self.page.replace(self.loader, ''),
+            workspace, loader+'</script>', workspace+loader+'</script>',
+            self.page*2, self.page+script(LOADER), self.page+script(WORKSPACE),
+            self.page+'<script>window.installItemReleaseLoader = function () {};</script>',
+            self.page.replace('/js/item-workspace.js', 'https://example.net/js/item-workspace.js'),
+            self.page.replace('window.ITWorkspace.loadArtifactLoader()', 'null'),
+            self.page.replace('loadArtifactLoader, select', 'select'),
+        ):
+            with self.subTest(bad=bad[:65]), self.assertRaises(ValueError):
+                self.check(bad)
+
+    def test_identical_broken_deployments_cannot_pass_by_matching_each_other(self):
+        good = self.page
+        for bad in (
+            good.replace('item_release_meta', 'wrong_pointer'),
+            good.replace('check(', '//check('),
+            good.replace('window.installItemReleaseLoader();', 'return;'),
+            good.replace('document.head.append(script);', ''),
+            good.replace(LOADER, 'https://example.net'+LOADER),
+            good.replace('function () {', 'function () { return;', 1),
+        ):
+            self.page = bad
+            with self.subTest(bad=bad[:120]), self.assertRaises(ValueError):
+                self.check(bad)
+
+    def test_even_reviewed_code_must_not_bypass_old_guards(self):
+        for bad in (self.loader.replace(RELEASE_GUARDS[0], 'ok'),
+                    self.loader+'\nIT_CDN + encodeURIComponent(artifact.kv_key)'):
+            self.page = embedded(bad, self.workspace)
+            with self.assertRaisesRegex(ValueError, 'required guard|per-artifact KV'):
+                self.check(self.page, loader=bad)
+
+    def test_two_entrypoints_must_agree_on_the_embedded_contract(self):
+        with self.assertRaisesRegex(ValueError, 'different loader revisions'):
+            self.check(self.page.replace('select', 'openRelic'))
+
+
+@unittest.skipUnless(os.environ.get('ITEM_CHECKOUT'), 'optional real Item checkout')
+class CheckoutTests(unittest.TestCase):
+    def test_real_generated_entries_with_no_network(self):
+        base = Path(os.environ['ITEM_CHECKOUT'])
+        def read(url, root):
+            return (base / url.removeprefix(root).split('?')[0]).read_text(encoding='utf-8')
+        self.assertTrue(verify(ROOT, read))
+
+
 class ItemConsumerTransportTests(unittest.TestCase):
     url = ROOT.rstrip("/") + LOADER
 
@@ -98,6 +200,19 @@ class ItemConsumerTransportTests(unittest.TestCase):
         self.assertEqual(read_url(self.url, ROOT), "const loader = {};")
         self.assertEqual(request.call_count, 3)
         self.assertEqual([call.args[0] for call in sleep.call_args_list], [2, 4])
+
+    @patch("verify_item_consumer_loader.time.sleep")
+    @patch("verify_item_consumer_loader.build_opener")
+    def test_respects_retry_after_and_stops_on_invalid_or_excessive_delay(self, build_opener, sleep):
+        request = build_opener.return_value.open
+        request.side_effect = [HTTPError(self.url, code, "fixture", {"Retry-After": delay}, None)
+                               for code, delay in [(429, "11"), (503, "300"), (503, "unknown"), (403, "30")]]
+        for _ in range(2):
+            with self.assertRaisesRegex(ValueError, "Retry-After"):
+                read_url(self.url, ROOT)
+        with self.assertRaises(HTTPError):
+            read_url(self.url, ROOT)
+        sleep.assert_called_once_with(11)
 
     @patch("verify_item_consumer_loader.build_opener")
     def test_rejects_html_returned_in_place_of_a_script(self, build_opener):

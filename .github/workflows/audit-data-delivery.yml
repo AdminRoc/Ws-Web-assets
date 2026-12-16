@@ -1,0 +1,77 @@
+name: Audit public data delivery
+
+# Follow existing Item publication attempts, including no-op syncs. No cron, collection or writes.
+on:
+  workflow_dispatch:
+  workflow_run:
+    workflows: ['发布物品数据指针']
+    types: [completed]
+    branches: [main]
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: audit-public-data-delivery
+  cancel-in-progress: false
+
+jobs:
+  audit:
+    if: github.ref == 'refs/heads/main'
+    timeout-minutes: 12
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            .github/scripts
+            .github/audit-tests
+
+      - name: Read the fixed public-snapshot probe
+        uses: actions/checkout@v5
+        with:
+          repository: AdminRoc/Ws-Web-core
+          ref: 3e711b5da9bac868222c66fcfb7aa89370881e3f
+          token: ${{ secrets.PRIVATE_REPO_PAT }}
+          persist-credentials: false
+          path: _probe
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /check_edge.py
+
+      - name: Use the audited Price capture contract
+        uses: actions/checkout@v5
+        with:
+          repository: AdminRoc/Ws-Web-price-data
+          ref: f1b794e358d2bab83f53020d3dbf644a055d6a7a
+          persist-credentials: false
+          path: _price
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /scripts/build_item_averages.py
+            /scripts/capture_quality.py
+
+      - name: Use the audited Relic quote contract
+        uses: actions/checkout@v5
+        with:
+          repository: AdminRoc/Ws-Web-relic-data
+          ref: e38a7f299a55f50d0f8e8aa60caf332d9e6794ef
+          persist-credentials: false
+          path: _relic
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /scripts/build_price_db.py
+
+      - name: Run isolated negative and control cases
+        env:
+          PYTHONPATH: .github/scripts:_probe:_price/scripts:_relic/scripts
+        run: python3 -B -m unittest discover -s .github/audit-tests -p test_delivery_audit.py -v -b
+
+      - name: Compare production steps, Git trees, capacity and live snapshots
+        timeout-minutes: 9
+        env:
+          PYTHONPATH: _probe:_price/scripts:_relic/scripts
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -B .github/scripts/delivery_audit.py

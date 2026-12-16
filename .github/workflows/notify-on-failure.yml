@@ -19,6 +19,7 @@ on:
       - 发布物品数据指针
       - Publish non-item runtime data
       - Verify Assets Item release
+      - Audit public data delivery
     types: [completed]
 
 permissions:
@@ -34,9 +35,12 @@ jobs:
         with:
           script: |
             const run = context.payload.workflow_run;
+            const audit = run.name === 'Audit public data delivery';
+            if (audit && run.event !== 'workflow_run') return;
             const title = `⚠️ 定时任务失败：${run.name}`;
-            const body =
-              `工作流 **${run.name}** 的一次定时运行失败了。\n\n` +
+            const body = audit
+              ? `跨仓只读巡检发现异常或证据不完整。请查看[运行摘要](${run.html_url})核对具体站点、生产步骤与活动版本。巡检本身不会写入或重试发布。`
+              : `工作流 **${run.name}** 的一次定时运行失败了。\n\n` +
               `- 运行链接：${run.html_url}\n` +
               `- 触发方式：${run.event}\n` +
               `- 分支：${run.head_branch}\n` +
@@ -49,6 +53,7 @@ jobs:
               state: 'open', labels: 'ci-failure', per_page: 100,
             });
             const hit = existing.data.find(i => i.title === title);
+            if (audit && hit) return; // One open incident, no repeat notifications.
             if (hit) {
               await github.rest.issues.createComment({
                 owner: context.repo.owner, repo: context.repo.repo,

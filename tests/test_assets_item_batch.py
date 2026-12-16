@@ -124,12 +124,21 @@ class DirectReleaseTests(unittest.TestCase):
                        stdout=subprocess.PIPE)
         self.assertEqual(self.manifest.read_bytes(), original)
 
+    def test_review_only_noop_does_not_require_a_staged_filename(self):
+        for name in ("harvest-drop-table-i18n", "harvest-calamity-i18n"):
+            workflow = (ROOT / ".github/workflows" / (name + ".yml")).read_text(encoding="utf-8")
+            self.assertLess(workflow.index("if git diff --cached --quiet;"), workflow.index('test "$staged"'))
+            self.assertLess(workflow.index('test "$staged"'), workflow.index("git commit"))
+
     def test_no_main_item_checkout_or_legacy_followup(self):
         folder = ROOT / ".github/workflows"
         for name in ("build-wm-data", "harvest-wm-items-i18n", "harvest-pinyin",
                      "harvest-auction-dicts", "gen-item-names-zh"):
             workflow = (folder / (name + ".yml")).read_text(encoding="utf-8")
             self.assertIn("assets_item_batch.py", workflow)
+            if "actions/setup-python" in workflow:
+                self.assertLess(workflow.index("actions/setup-python"), workflow.index("pip install"))
+            self.assertLess(workflow.index("pip install --disable-pip-version-check"), workflow.index("assets_item_batch.py"))
             self.assertNotIn("Ws-Web.git", workflow)
             self.assertNotIn("git push", workflow)
             self.assertIn("group: ws-web-batch-lock", workflow)

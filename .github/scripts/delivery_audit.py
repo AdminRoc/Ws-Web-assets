@@ -141,6 +141,21 @@ def delivery(site, snap, receipt, report, pending):
         report.add("FAIL", site + "/Git", "latest Git content differs " + evidence)
 
 
+def read_live(site):
+    deadline = time.monotonic() + 95
+
+    def fetch(url, label, timeout):
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise Unverified("site read time budget")
+        return edge.read(url, label, min(remaining, timeout))
+
+    result = edge.read_snapshot(site, True, fetch)
+    if time.monotonic() > deadline:
+        raise Unverified("site read time budget")
+    return result
+
+
 def main():
     report = Report()
     states = {}
@@ -156,16 +171,20 @@ def main():
             report.error(task.workflow, error)
 
     for site in edge.SITES:
-        pending = any(states.get(t.workflow, (None, False))[1] for t in JOBS if t.site == site)
+        pending = any(states.get(t.workflow, (None, False))[1] for t in JOBS if t.site == site
+                      and t.workflow not in ("harvest-icons", "harvest-wiki-icons", "publish-runtime-data"))
         try:
-            snap = edge.read_snapshot(site, True)
+            snap = read_live(site)
         except Exception as error:
             report.error(site + "/snapshot", error)
             continue
         try:
-            receipt = git_receipt(site, snap, time.monotonic() + 75)
+            receipt = git_receipt(site, snap, time.monotonic() + 60)
             delivery(site, snap, receipt, report, pending)
         except Exception as error:
+            # The KV inventory remains useful if Git is rate-limited or unreachable.
+            report.add("WARN" if snap.budget.warnings else "OK", site + "/capacity",
+                       snap.budget.summary() + " parts_delta=unknown")
             report.error(site + "/Git", error)
         try:
             if site == "price":

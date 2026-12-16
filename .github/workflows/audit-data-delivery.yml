@@ -1,10 +1,11 @@
 name: Audit public data delivery
 
-# Follow existing Item publication attempts, including no-op syncs. No cron, collection or writes.
+# An existing daily read-only check is the fallback if publication stops being dispatched.
+# No cron, production dispatch or writes.
 on:
   workflow_dispatch:
   workflow_run:
-    workflows: ['发布物品数据指针']
+    workflows: ['发布物品数据指针', '每日抓取物品图标']
     types: [completed]
     branches: [main]
 
@@ -19,7 +20,7 @@ concurrency:
 jobs:
   audit:
     if: github.ref == 'refs/heads/main'
-    timeout-minutes: 12
+    timeout-minutes: 15
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
@@ -70,7 +71,7 @@ jobs:
         run: python3 -B -m unittest discover -s .github/audit-tests -p test_delivery_audit.py -v -b
 
       - name: Compare production steps, Git trees, capacity and live snapshots
-        timeout-minutes: 9
+        timeout-minutes: 11
         env:
           PYTHONPATH: _probe:_price/scripts:_relic/scripts
           GH_TOKEN: ${{ github.token }}

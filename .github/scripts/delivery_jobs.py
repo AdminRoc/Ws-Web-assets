@@ -3,7 +3,7 @@ import json
 import os
 import subprocess
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import datetime
 from urllib.request import Request
 
 from delivery_git import REPOS, Unverified, BrokenRelease
@@ -37,6 +37,14 @@ JOBS = (
     Job("relic", "monitor-relic-dates", "monitor", (
         ("Rebuild relic deep-date DB (wiki module + version maps + patchlogs)",),
         ("Verify complete lifecycle coverage and canonical rewards",), (RELIC_PUBLISH,)), 26),
+    Job("item", "harvest-icons", "harvest", (
+        ("Verify the icon catalog without harvesting or publishing",),), 50),
+    Job("item", "harvest-wiki-icons", "harvest", (
+        ("Verify the icon catalog without harvesting or publishing",),), 192),
+    Job("item", "harvest-auction-dicts", "harvest", (
+        ("Generate and commit the Assets auctions release", "Run harvest script"),), 192),
+    Job("item", "harvest-pinyin", "harvest", (
+        ("Generate and commit the Assets pinyin release", "生成拼音表"),), 192),
     Job("item", "publish-runtime-data", "publish", (
         ("Build shared translations and Chinese SolNode names",),
         ("Verify the published EELog descriptor and pinned artifact bytes",)), 50),
@@ -47,7 +55,7 @@ class Actions:
     """The CI token goes to api.github.com only. Locally gh uses its own account."""
     def __init__(self, deadline):
         self.deadline = deadline
-        self.remaining = 28
+        self.remaining = 36
         self.cache = {}
 
     def get(self, key):
@@ -63,10 +71,15 @@ class Actions:
             try:
                 value = bounded_read(lambda seconds: json_once(req, seconds), "workflow evidence",
                                      self.deadline, delays=(3,))
-            except RuntimeError:
-                # Never keep issuing new API reads through a quota or auth failure.
-                self.remaining = 0
-                raise Unverified("Actions unavailable or throttled") from None
+            except RuntimeError as exc:
+                # A quota response applies across the shared token. A missing job or
+                # repository-specific permission failure must not mask the other sites.
+                kind = next((v for v in ("primary-rate-limit", "secondary-rate-limit", "permission",
+                                         "unavailable", "timeout", "network", "server-error", "time-budget")
+                             if v in str(exc)), "unavailable")
+                if kind.endswith("-rate-limit") or kind == "time-budget":
+                    self.remaining = 0
+                raise Unverified("Actions " + kind) from None
         else:
             value = json.loads(subprocess.check_output(["gh", "api", key],
                                stderr=subprocess.DEVNULL, timeout=within(self.deadline, 25)))
@@ -140,7 +153,15 @@ def latest(task, api, now):
         if status in ("guard", "publish-only"):
             skipped.append(status)
             continue
-        if age > task.max_hours * 3600:
+        # A retry can finish hours after creation. Use the actual production step,
+        # never a later notification or a publish-only completion.
+        job = next(k for k in result["jobs"] if k["name"] == task.name)
+        producer = next(k for k in job["steps"] if k["name"] in task.steps[0])
+        completed = datetime.fromisoformat(producer["completed_at"].replace("Z", "+00:00"))
+        if completed < created or (completed - now).total_seconds() > 300:
+            raise Unverified("inconsistent producer time")
+        if (now - completed).total_seconds() > task.max_hours * 3600:
             raise BrokenRelease("no recent successful producer")
+        print(f"  {task.workflow} producer_step_completed={completed.isoformat()}")
         return rid, status, pending, skipped
     raise Unverified("no producer receipt in the bounded window")

@@ -86,7 +86,7 @@ class Runs(unittest.TestCase):
         self.api = Mock()
 
     def make_job(self, task):
-        steps = [{"name": names[0], "conclusion": "success"} for names in task.steps]
+        steps = [{"name": names[0], "conclusion": "success", "completed_at": "2026-12-16T11:35:00Z"} for names in task.steps]
         return dict(name=task.name, conclusion="success", steps=steps, run_id=42, run_attempt=2)
 
     def check(self, total=1):
@@ -99,6 +99,21 @@ class Runs(unittest.TestCase):
         self.job["run_attempt"] = 1
         with self.assertRaises(g.Unverified):
             self.check()
+
+    def test_guard_noop_then_real_run(self):
+        noop = dict(self.run, id=43)
+        guard = dict(self.job, conclusion="skipped", run_id=43)
+        self.api.get.side_effect = [{"workflow_runs": [noop, self.run]},
+                                    {"total_count": 1, "jobs": [guard]},
+                                    {"total_count": 1, "jobs": [self.job]}]
+        self.assertEqual(j.latest(self.task, self.api, self.now), (42, "executed", False, ["guard"]))
+
+    def test_failed_newer_attempt_cannot_borrow_an_older_success(self):
+        failed = dict(self.run, id=43, conclusion="failure")
+        self.api.get.side_effect = [{"workflow_runs": [failed, self.run]},
+                                    {"total_count": 1, "jobs": [dict(self.job, run_id=43)]}]
+        with self.assertRaises(g.BrokenRelease):
+            j.latest(self.task, self.api, self.now)
 
     def test_truncated_evidence(self):
         with self.assertRaises(g.Unverified):
@@ -123,6 +138,9 @@ class Runs(unittest.TestCase):
             self.check()
         self.job = self.make_job(self.task)
         self.run["created_at"] = "2026-12-15T10:00:00Z"
+        # Fresh retry of an older run is not stale.
+        self.assertEqual(self.check()[0], 42)
+        self.job["steps"][0]["completed_at"] = "2026-12-15T10:05:00Z"
         with self.assertRaises(g.BrokenRelease):
             self.check()
         self.run["status"] = "queued"
@@ -134,6 +152,27 @@ class Runs(unittest.TestCase):
         job = self.make_job(task)
         job["steps"].append(dict(name="Restore verified prior prices after an incomplete refresh", conclusion="success"))
         self.assertEqual(j.attempt_result(task, self.run, [job]), "retained-quotes")
+
+    def test_throttle_stops_the_token_but_404_is_isolated(self):
+        env = dict(GITHUB_ACTIONS="true", GH_TOKEN="fixture")
+        for kind, remaining in (("primary-rate-limit", 0), ("secondary-rate-limit", 0),
+                                ("permission", 35), ("unavailable", 35), ("timeout", 35)):
+            api = j.Actions(time.monotonic() + 10)
+            with patch.object(j, "os", SimpleNamespace(getenv=env.get, environ=env)), \
+                    patch.object(j, "bounded_read", side_effect=RuntimeError(kind)), \
+                    self.assertRaisesRegex(g.Unverified, kind):
+                api.get("repos/AdminRoc/Ws-Web-assets/actions")
+            self.assertEqual(api.remaining, remaining)
+
+    def test_site_deadline_prevents_further_requests(self):
+        def probe(site, full, fetch):
+            return fetch("url", "pointer", 15)
+
+        with patch.object(a.edge, "read_snapshot", side_effect=probe), \
+                patch.object(a.edge, "read") as network, \
+                patch.object(a.time, "monotonic", side_effect=[100, 196]), self.assertRaises(g.Unverified):
+            a.read_live("item")
+        network.assert_not_called()
 
     def test_budget_exhaustion_is_not_success(self):
         api = j.Actions(time.monotonic() + 10)

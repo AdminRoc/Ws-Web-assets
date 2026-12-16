@@ -1,14 +1,7 @@
 name: 生成拼音检索表
 
-# item.html / search.html 的"拼音检索"用一份自托管的汉字->拼音小表
-# data/item/pinyin-map.json(运行时只读，零外部依赖，大陆访问友好)。本流程用 pypinyin
-# 离线把"物品名/榜单名里实际出现过的汉字"逐字转成无声调读音(含多音字)，写出该表；
-# 新词进来时周期性重跑补全。接入方式与 harvest-item-i18n.yml 完全一致。
-#
-# 生成脚本在私库(.github/scripts 整体 gitignore，与
-# harvest-item-i18n.yml / cache-item-icons.yml 同一约定)；运行前 checkout 私库
-# 覆盖进工作树，只把生成的数据文件提交回公库，私库脚本绝不提交回公库。
-# 由 Core Worker 每周串行刷新；工作流保留手动入口。
+# Weekly Assets-only output. The two legacy HTML files supply additional search
+# characters, not Item data. Main-site search keeps its deployed compatibility copy.
 on:
   workflow_dispatch:
     inputs:
@@ -29,55 +22,52 @@ jobs:
       contents: write
       actions: write
     steps:
-      - name: Checkout Ws-Web 公库
+      - name: Checkout the authoritative Assets main
         uses: actions/checkout@v5
         with:
-          repository: AdminRoc/Ws-Web
           ref: main
-          token: ${{ secrets.PRIVATE_REPO_PAT }}
-
-      - name: 拉取私库(生成脚本)
+      - name: Validate all 13 committed Assets artifacts before use
+        run: python3 -B tools/validate_item_artifacts.py --source-root .
+      - name: Install image decoder for reviewed additions
+        if: hashFiles('.github/scripts/reviewed-icons.json') != ''
+        run: python3 -m pip install --disable-pip-version-check --only-binary=":all:" Pillow
+      - name: Checkout the pinned Core producer without write credentials
         uses: actions/checkout@v5
         with:
           repository: AdminRoc/Ws-Web-core
           ref: 3606522cea52b15ee028bfb35de0d98e4892c054
           token: ${{ secrets.PRIVATE_REPO_PAT }}
+          persist-credentials: false
           path: _private
-
-      - name: 覆盖私库脚本进工作树(不会被提交回公库)
+      - name: Read only the non-Item inputs for the pinned generator
+        uses: actions/checkout@v5
+        with:
+          repository: AdminRoc/Ws-Web
+          ref: main
+          token: ${{ secrets.PRIVATE_REPO_PAT }}
+          persist-credentials: false
+          path: _context
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /search.html
+            /item.html
+      - name: Stage the read-only context outside the published files
         run: |
-          mkdir -p .github/scripts
-          cp -a _private/.github/scripts/harvest_pinyin.py _private/.github/scripts/verify_ws_web_target_revision.py .github/scripts/
-          rm -rf _private
+          git -C _context rev-parse HEAD
+          install -D -m 0444 "_context/search.html" "search.html"
+          install -D -m 0444 "_context/item.html" "item.html"
+      - name: Install pypinyin
+        run: python3 -m pip install pypinyin
+      - name: Generate and commit the Assets pinyin release
+        id: producer
+        run: |
+          set -euo pipefail
+          cp _private/.github/scripts/harvest_pinyin.py .github/scripts/
+          python3 .github/scripts/harvest_pinyin.py
+          python3 -B .github/scripts/assets_item_batch.py pinyin
 
-      - name: 安装 pypinyin
-        run: pip install pypinyin
-
-      - name: 生成拼音表
-        run: python3 .github/scripts/harvest_pinyin.py
-
-      - name: 验证 Ws-Web target revision 未推进
+      - name: Request Item snapshot publication once
+        if: steps.producer.outputs.changed == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
-        run: python3 .github/scripts/verify_ws_web_target_revision.py "$(git rev-parse HEAD)"
-
-      - name: 提交并推送(无变化时跳过)
-        id: commit
-        run: |
-          git config user.name  "github-actions[bot]"
-          git config user.email "github-actions[bot]@users.noreply.github.com"
-          git add data/item/pinyin-map.json
-          if git diff --staged --quiet; then
-            echo "无实质变动,跳过提交"
-            echo "changed=false" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-          git commit -m "data: refresh pinyin search map"
-          git push origin HEAD:main
-          echo "changed=true" >> "$GITHUB_OUTPUT"
-
-      - name: Dispatch the contract item release publisher
-        if: steps.commit.outputs.changed == 'true'
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: gh workflow run .github/workflows/sync-item-kv.yml --repo AdminRoc/Ws-Web-assets --ref main
+        run: python3 -B .github/scripts/dispatch_item_followups.py

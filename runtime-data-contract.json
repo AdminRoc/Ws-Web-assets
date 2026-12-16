@@ -17,7 +17,7 @@
       "resolution": "The publishing workflow pins one immutable Core commit."
     },
     {
-      "repository": "Ws-Web",
+      "repository": "Ws-Web-assets",
       "paths": ["data/item/item-names-zh.json"],
       "contract": "Ws-Web-assets/item-artifact-contract.json",
       "purpose": "Read-only input only to the derived shared i18n artifact; this workflow never changes Ws-Web."

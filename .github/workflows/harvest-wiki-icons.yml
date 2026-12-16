@@ -27,19 +27,12 @@ jobs:
     steps:
       - uses: actions/checkout@v5
         with:
-          persist-credentials: false
-      - name: Read the declared main-site Wiki index
-        uses: actions/checkout@v5
-        with:
-          repository: AdminRoc/Ws-Web
           ref: main
-          token: ${{ secrets.PRIVATE_REPO_PAT }}
           persist-credentials: false
-          path: _source
-          sparse-checkout-cone-mode: false
-          sparse-checkout: /data/item/wiki-icon-harvest.json
+      - name: Validate all 13 committed Assets artifacts before use
+        run: python3 -B tools/validate_item_artifacts.py --source-root .
       - name: Install image decoder for reviewed additions
         if: hashFiles('.github/scripts/reviewed-icons.json') != ''
         run: python3 -m pip install --disable-pip-version-check --only-binary=":all:" Pillow
       - name: Verify the icon catalog without harvesting or publishing
-        run: python3 -B .github/scripts/harvest_icons.py --wiki-index _source/data/item/wiki-icon-harvest.json
+        run: python3 -B .github/scripts/harvest_icons.py --wiki-index data/item/wiki-icon-harvest.json

@@ -81,8 +81,10 @@ def select_latest_producer_success(
         conclusion = job.get("conclusion")
         if run.get("conclusion") == "success" and conclusion == "success":
             if producer_job == "build":
-                producer = [step for step in job.get("steps", []) if step.get("name") ==
-                            "Build and publish only the contracted item sources to Ws-Web"]
+                producer = [step for step in job.get("steps", []) if step.get("name") in {
+                    "Build and publish only the contracted item sources to Ws-Web",
+                    "Build and commit the Assets catalog release",
+                }]
                 if len(producer) != 1 or producer[0].get("conclusion") not in {"success", "skipped"}:
                     raise ValueError("Item producer step was not verifiable")
                 if producer[0]["conclusion"] == "skipped":

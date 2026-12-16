@@ -1,8 +1,6 @@
 name: 发布物品数据指针
 
-# Reads only Ws-Web/data/item/**. It never modifies Ws-Web, leaderboard data,
-# or manually maintained records. Action artifacts are served from the public
-# SHA-pinned raw release; EdgeOne KV stages the same bytes in a bounded dual slot.
+# Publish only a complete, already committed Assets release. No source checkout or Git writes.
 on:
   workflow_dispatch:
     inputs:
@@ -17,7 +15,7 @@ concurrency:
   queue: max
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   schedule_guard:
@@ -52,19 +50,12 @@ jobs:
     if: needs.schedule_guard.outputs.run_capture == 'true'
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout Ws-Web-assets
+      - name: Checkout the authoritative Assets main
         uses: actions/checkout@v5
         with:
-          fetch-depth: 1
-
-      - name: Checkout item artifact source
-        uses: actions/checkout@v5
-        with:
-          repository: AdminRoc/Ws-Web
           ref: main
-          token: ${{ secrets.PRIVATE_REPO_PAT }}
-          path: _source
-          fetch-depth: 1
+      - name: Validate all 13 committed Assets artifacts before use
+        run: python3 -B tools/validate_item_artifacts.py --source-root .
 
       - name: Test active-slot verification and inactive-slot recovery
         run: python3 -B -m unittest discover -s tests -p test_publish_item_release_pointer.py
@@ -74,12 +65,7 @@ jobs:
         run: python3 -m pip install --disable-pip-version-check --only-binary=":all:" Pillow
 
       - name: Require reviewed icons before creating a release
-        run: python3 -B .github/scripts/harvest_icons.py --wiki-index _source/data/item/wiki-icon-harvest.json
-
-      - name: Mirror and validate declared plaintext artifacts
-        run: |
-          python3 tools/sync_item_artifacts.py --source-root _source
-          python3 tools/validate_item_artifacts.py --source-root _source --report /tmp/item-artifact-report.json
+        run: python3 -B .github/scripts/harvest_icons.py --wiki-index data/item/wiki-icon-harvest.json
 
       - name: Verify deployed hash-aware item consumers before publication
         env:
@@ -87,21 +73,6 @@ jobs:
         run: |
           python3 -B .github/tests/test_verify_item_consumer_loader.py
           python3 .github/scripts/verify_item_consumer_loader.py
-
-      - name: Commit complete public fallback mirror
-        id: mirror
-        run: |
-          set -euo pipefail
-          git config user.name "github-actions[bot]"
-          git config user.email "github-actions[bot]@users.noreply.github.com"
-          git add -- data/item/
-          if git diff --staged --quiet; then
-            echo "changed=false" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-          git commit -m "data: sync complete item artifact release [skip ci]"
-          git push origin main
-          echo "changed=true" >> "$GITHUB_OUTPUT"
 
       - name: Stage verified KV snapshot and publish current pointer
         env:

@@ -27,25 +27,31 @@ class ItemReleaseHoldTests(unittest.TestCase):
         with (patch.object(hold.pub, "current_pointer", return_value=self.active),
               patch.object(hold.pub, "read_pinned_payloads", return_value=(self.active, self.payloads)),
               patch.object(hold.pub, "verify_current_snapshot") as verify,
-              patch.object(hold.site, "check_once", return_value=[]) as check,
               patch.object(hold.pub, "stage_snapshot") as write):
             receipt = hold.verify_serving()
             self.assertIn(self.active["assets_revision"], receipt)
-            self.assertEqual(set(check.call_args.args[0]), set(hold.site.ARTIFACTS))
             verify.assert_called_once_with(self.active, self.payloads)
-            check.return_value = ["wm-items.json"]
+            missing = self.payloads.pop("wm-items.json")
             with self.assertRaises(SystemExit):
                 hold.verify_serving()
-            check.return_value = []
+            self.payloads["wm-items.json"] = missing
             verify.side_effect = hold.pub.ActiveSnapshotDamage("missing shard")
             with self.assertRaises(hold.pub.ActiveSnapshotDamage):
                 hold.verify_serving()
             write.assert_not_called()
 
+    def test_strict_mode_distinguishes_held_release_from_current_assets(self):
+        with (patch.object(hold.pub, "read_active_release", return_value=(self.active, self.payloads)),
+              patch.object(hold.pub, "verify_current_snapshot") as verify):
+            with self.assertRaises(SystemExit):
+                hold.verify_serving({**self.active, "release_id": "other"})
+            verify.assert_not_called()
+            hold.verify_serving(self.active)
+            verify.assert_called_once()
+
     def test_missing_pointer_and_release_drift_stop_the_receipt(self):
         for pointer in (None, {**self.active, "generation": ""}, {**self.active, "release_id": "other"}):
             with (self.subTest(pointer=pointer), patch.object(hold.pub, "current_pointer", return_value=pointer),
                   patch.object(hold.pub, "read_pinned_payloads", return_value=(self.active, self.payloads)),
-                  patch.object(hold.site, "check_once", side_effect=AssertionError),
                   self.assertRaises(SystemExit)):
                 hold.verify_serving()

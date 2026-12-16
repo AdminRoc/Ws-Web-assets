@@ -1,7 +1,6 @@
 name: 挖掘掉落来源汉化候选词(人工review用,非自动生效)
 
-# Review-only output belongs to Ws-Web-assets. The only Ws-Web input is the
-# contract-declared data/item/drops-index.json; this workflow never writes Ws-Web.
+# Review-only output reads the committed Assets release and never writes Item files.
 on:
   workflow_dispatch:
 
@@ -20,18 +19,11 @@ jobs:
       - name: Checkout Ws-Web-assets
         uses: actions/checkout@v5
         with:
+          ref: main
           fetch-depth: 0
 
-      - name: Checkout only the declared drop-index input
-        uses: actions/checkout@v5
-        with:
-          repository: AdminRoc/Ws-Web
-          ref: main
-          token: ${{ secrets.PRIVATE_REPO_PAT }}
-          path: _item-source
-          sparse-checkout: data/item/drops-index.json
-          sparse-checkout-cone-mode: false
-          fetch-depth: 1
+      - name: Validate all 13 committed Assets artifacts before use
+        run: python3 -B tools/validate_item_artifacts.py --source-root .
 
       - name: Checkout the pinned review producer
         uses: actions/checkout@v5
@@ -39,11 +31,12 @@ jobs:
           repository: AdminRoc/Ws-Web-core
           ref: 12ae996b6be091bb485f3fd766580c90b5e7601b
           token: ${{ secrets.PRIVATE_REPO_PAT }}
+          persist-credentials: false
           path: _private
 
       - name: Generate candidate output in the Assets repository only
         env:
-          DROPS_INDEX: ${{ github.workspace }}/_item-source/data/item/drops-index.json
+          DROPS_INDEX: ${{ github.workspace }}/data/item/drops-index.json
           HARVEST_OUT: ${{ github.workspace }}/data/review-candidates/drop-table-i18n-harvest.json
         run: |
           set -euo pipefail

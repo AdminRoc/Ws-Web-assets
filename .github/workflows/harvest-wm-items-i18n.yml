@@ -1,6 +1,6 @@
 name: 收割 WM 可交易物品中文译名
 
-# Public, append-only translation producer for the contracted Ws-Web item artifact.
+# Public, append-only translation producer for the contracted Assets item artifact.
 on:
   workflow_dispatch:
     inputs:
@@ -21,40 +21,41 @@ jobs:
   harvest:
     runs-on: ubuntu-latest
     timeout-minutes: 45
+    permissions:
+      contents: write
+      actions: write
     steps:
-      - name: Checkout Ws-Web-assets
+      - name: Checkout the authoritative Assets main
         uses: actions/checkout@v5
-
+        with:
+          ref: main
+      - name: Validate all 13 committed Assets artifacts before use
+        run: python3 -B tools/validate_item_artifacts.py --source-root .
+      - name: Install image decoder for reviewed additions
+        if: hashFiles('.github/scripts/reviewed-icons.json') != ''
+        run: python3 -m pip install --disable-pip-version-check --only-binary=":all:" Pillow
+      - name: Checkout the pinned Core producer without write credentials
+        uses: actions/checkout@v5
+        with:
+          repository: AdminRoc/Ws-Web-core
+          ref: 259ec271e4660362874a4a5e53ac5cd2a5ed266a
+          token: ${{ secrets.PRIVATE_REPO_PAT }}
+          persist-credentials: false
+          path: _private
       - name: Set up Python
         uses: actions/setup-python@v5
         with:
           python-version: '3.12'
 
-      - name: Build and publish only the contracted translation source to Ws-Web
+      - name: Build and commit the Assets translation release
+        id: producer
         env:
           SCHEDULE: ${{ github.event.schedule || '' }}
-          GH_TOKEN: ${{ secrets.PRIVATE_REPO_PAT }}
         run: |
           set -euo pipefail
-          gh auth setup-git
-
-          git clone --quiet --depth=1 --filter=blob:none https://github.com/AdminRoc/Ws-Web.git _ws_web
-          git clone --quiet --depth=1 --filter=blob:none https://github.com/AdminRoc/Ws-Web-core.git _private
-          git -C _private fetch --quiet --depth=1 origin 259ec271e4660362874a4a5e53ac5cd2a5ed266a
-          git -C _private checkout --quiet --detach FETCH_HEAD
-          test "$(git -C _private rev-parse HEAD)" = 259ec271e4660362874a4a5e53ac5cd2a5ed266a
-
           python3 -m unittest discover -s _private/tests -p 'test_harvest_wm_items_i18n.py' -v
           python3 -m unittest discover -s _private/tests -p 'test_translation_output.py' -v
-          mkdir -p _ws_web/.github/scripts
-          cp _private/.github/scripts/harvest_wm_items_i18n.py \
-            _private/.github/scripts/harvest_item_i18n.py \
-            _private/.github/scripts/translation_output.py \
-            _private/.github/scripts/verify_ws_web_target_revision.py \
-            _ws_web/.github/scripts/
-
-          cd _ws_web
-          base="$(git rev-parse HEAD)"
+          cp _private/.github/scripts/harvest_wm_items_i18n.py _private/.github/scripts/harvest_item_i18n.py _private/.github/scripts/translation_output.py .github/scripts/
           if [[ "$GITHUB_EVENT_NAME" != 'schedule' || "$SCHEDULE" == '15 */2 * * *' || "$SCHEDULE" == '22 5 * * 1' ]]; then
             python3 .github/scripts/harvest_wm_items_i18n.py
           fi
@@ -90,19 +91,10 @@ jobs:
               print(f'Validated {len(current)} translations; retained all {len(previous)} previous keys')
           PY
 
-          python3 .github/scripts/verify_ws_web_target_revision.py "$base"
-          git config user.name 'github-actions[bot]'
-          git config user.email 'github-actions[bot]@users.noreply.github.com'
-          git add -- data/item/item-i18n-harvest.json
-          git diff --cached --check
-          if git diff --cached --quiet; then
-            echo 'No translation changes; keeping the published revision.'
-            exit 0
-          fi
-          git commit -m 'data: refresh item translations'
-          if ! git push origin HEAD:main; then
-            python3 .github/scripts/verify_ws_web_target_revision.py "$base" --allow-committed-head
-            echo 'Failed to push generated translations; no stale output was published.' >&2
-            exit 1
-          fi
-          gh workflow run .github/workflows/sync-item-kv.yml --repo AdminRoc/Ws-Web-assets --ref main
+          python3 -B .github/scripts/assets_item_batch.py translations
+
+      - name: Request Item snapshot publication once
+        if: steps.producer.outputs.changed == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -B .github/scripts/dispatch_item_followups.py

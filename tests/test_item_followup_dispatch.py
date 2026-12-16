@@ -27,27 +27,33 @@ class ItemFollowupTests(unittest.TestCase):
             receipt = Path(directory) / "summary.md"
             with (patch.object(followups, "urlopen", side_effect=responses) as request,
                   contextlib.redirect_stdout(io.StringIO())):
-                result = followups.dispatch_followups({"source_sha": "a" * 40}, "fixture-token", receipt)
+                result = followups.dispatch_followups("fixture-token", receipt)
             summary = receipt.read_text(encoding="utf-8")
         self.assertNotIn("fixture-token", summary)
         for call in request.call_args_list:
             self.assertEqual(call.args[0].get_method(), "POST")
         return result, summary, [call.args[0].full_url.rsplit("/", 2)[-2] for call in request.call_args_list]
 
-    def test_both_followups_are_independent_and_attempted_once(self):
+    def test_no_replay_or_main_site_dispatch_on_uncertain_response(self):
         result, receipt, requests = self.run_case([TimeoutError("details"), Response()])
         self.assertEqual(result, 1)
-        self.assertEqual(requests, ["sync-item-kv.yml", "verify-public-item-release.yml"])
+        self.assertEqual(requests, ["sync-item-kv.yml"])
         self.assertIn("sync-item-kv.yml dispatch unconfirmed: timeout", receipt)
-        self.assertIn("verify-public-item-release.yml dispatch accepted http=204", receipt)
+        self.assertNotIn("verify-public-item-release.yml", receipt)
 
-    def test_long_retry_after_defers_both_writes_without_replaying(self):
+    def test_only_dispatch_the_assets_publisher(self):
+        result, receipt, requests = self.run_case([Response()])
+        self.assertEqual(result, 0)
+        self.assertEqual(requests, ["sync-item-kv.yml"])
+        self.assertIn("dispatch accepted http=204", receipt)
+
+    def test_long_retry_after_no_replay(self):
         blocked = HTTPError("https://api.github.com/", 429, "rate limited", {"Retry-After": "300"}, None)
         result, receipt, requests = self.run_case([blocked])
         self.assertEqual(result, 1)
         self.assertEqual(requests, ["sync-item-kv.yml"])
         self.assertIn("retry_after=300", receipt)
-        self.assertIn("verify-public-item-release.yml pending", receipt)
+        self.assertIn("Periodic sync", receipt)
 
 
 if __name__ == "__main__":

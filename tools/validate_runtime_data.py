@@ -99,7 +99,8 @@ def validate_translations(core_root, item_names_path=None):
     declared_item_names = (
         isinstance(item_contract, dict)
         and any(
-            artifact.get("source_path") == "data/item/item-names-zh.json"
+            artifact.get("source_repository") == "Ws-Web-assets"
+            and artifact.get("source_path") == "data/item/item-names-zh.json"
             and artifact.get("asset_path") == "data/item/item-names-zh.json"
             for artifact in item_contract.get("artifacts", [])
             if isinstance(artifact, dict)

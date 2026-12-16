@@ -1,7 +1,7 @@
 name: 构建物品检索数据(物品库+掉落反查)
 
 # Public producer for the two item artifacts declared by item-artifact-contract.json.
-# It may write only these paths in Ws-Web; all other Ws-Web data is out of scope.
+# The changed catalog pair and complete v1 release manifest share a single Assets commit.
 on:
   workflow_dispatch:
     inputs:
@@ -56,10 +56,27 @@ jobs:
     if: needs.schedule_guard.outputs.run_capture == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 45
+    permissions:
+      contents: write
+      actions: write
     steps:
-      - name: Checkout Ws-Web-assets
+      - name: Checkout the authoritative Assets main
         uses: actions/checkout@v5
-
+        with:
+          ref: main
+      - name: Validate all 13 committed Assets artifacts before use
+        run: python3 -B tools/validate_item_artifacts.py --source-root .
+      - name: Install image decoder for reviewed additions
+        if: hashFiles('.github/scripts/reviewed-icons.json') != ''
+        run: python3 -m pip install --disable-pip-version-check --only-binary=":all:" Pillow
+      - name: Checkout the pinned Core producer without write credentials
+        uses: actions/checkout@v5
+        with:
+          repository: AdminRoc/Ws-Web-core
+          ref: a5bb05a0b93d27fe0710c7b0d19dcef2dc3616af
+          token: ${{ secrets.PRIVATE_REPO_PAT }}
+          persist-credentials: false
+          path: _private
       - name: Set up Python
         uses: actions/setup-python@v5
         with:
@@ -68,7 +85,7 @@ jobs:
       - name: Test the stable-ID continuity guard
         run: python3 -m unittest discover -s tests -p 'test_wm_item_identity_guard.py' -v
 
-      - name: Test independent post-push receipts
+      - name: Test the single post-push publication receipt
         run: python3 -B -m unittest discover -s tests -p test_item_followup_dispatch.py
 
       - name: Test reviewed input handling and freshness
@@ -86,34 +103,13 @@ jobs:
             'https://www.warframe.com/droptables'
           test -s "$RUNNER_TEMP/droptables.html"
 
-      - name: Build and publish only the contracted item sources to Ws-Web
+      - name: Build and commit the Assets catalog release
         id: producer
-        env:
-          GH_TOKEN: ${{ secrets.PRIVATE_REPO_PAT }}
         run: |
           set -euo pipefail
-          gh auth setup-git
-
-          git clone --quiet --depth=1 --filter=blob:none https://github.com/AdminRoc/Ws-Web.git _ws_web
-          git clone --quiet --depth=1 --filter=blob:none https://github.com/AdminRoc/Ws-Web-core.git _private
-          git -C _private fetch --quiet --depth=1 origin a5bb05a0b93d27fe0710c7b0d19dcef2dc3616af
-          git -C _private checkout --quiet --detach FETCH_HEAD
-          test "$(git -C _private rev-parse HEAD)" = a5bb05a0b93d27fe0710c7b0d19dcef2dc3616af
-
-          # Keep simulated gaps and restorations out of the production log.
-          # unittest replays buffered output if a test fails.
           python3 -m unittest discover -s _private/tests -p 'test_build_*.py' -v -b
 
-          mkdir -p _ws_web/.github/scripts
-          cp _private/.github/scripts/build_wm_items.py \
-            _private/.github/scripts/build_drops_index.py \
-            _private/.github/scripts/verify_ws_web_target_revision.py \
-            _ws_web/.github/scripts/
-          cp .github/scripts/wm_item_identity_guard.py \
-            .github/scripts/wm-retired-items.json \
-            .github/scripts/reviewed-drop-source-removals-tau.json _ws_web/.github/scripts/
-          cd _ws_web
-          base="$(git rev-parse HEAD)"
+          cp _private/.github/scripts/build_wm_items.py _private/.github/scripts/build_drops_index.py .github/scripts/
           python3 .github/scripts/build_wm_items.py
           DROPTABLE_HTML="$RUNNER_TEMP/droptables.html" \
             WM_ITEMS_JSON=data/item/wm-items.json \
@@ -187,40 +183,13 @@ jobs:
           )
           PY
 
-          python3 .github/scripts/verify_ws_web_target_revision.py "$base"
-          git config user.name 'github-actions[bot]'
-          git config user.email 'github-actions[bot]@users.noreply.github.com'
-          git add -- data/item/wm-items.json data/item/drops-index.json
-          git diff --cached --check
-          if git diff --cached --quiet; then
-            echo 'No semantic item-source changes; keeping the published revision.'
-            exit 0
-          fi
-          git commit -m 'data: refresh item catalog and drop index'
-          source_sha="$(git rev-parse --verify 'HEAD^{commit}')"
-          if ! git push origin HEAD:main; then
-            if remote_ref="$(timeout 35s git ls-remote --exit-code origin refs/heads/main)" &&
-              [[ "$remote_ref" == "$source_sha"$'\trefs/heads/main' ]]; then
-              echo "Verified the exact Ws-Web commit after an inconclusive push response."
-            else
-              printf '### Ws-Web push not established\n\nCandidate: %s\n' "$source_sha" >> "$GITHUB_STEP_SUMMARY"
-              echo "::error::Ws-Web push could not be verified; no post-push dispatch was attempted."
-              exit 1
-            fi
-          fi
-          wm_sha="$(sha256sum data/item/wm-items.json | cut -d ' ' -f 1)"
-          wm_bytes="$(wc -c < data/item/wm-items.json | tr -d '[:space:]')"
-          drops_sha="$(sha256sum data/item/drops-index.json | cut -d ' ' -f 1)"
-          drops_bytes="$(wc -c < data/item/drops-index.json | tr -d '[:space:]')"
-          {
-            printf '### Committed Ws-Web artifact proof\n'
-            printf -- '- Source: %s\n' "$source_sha"
-            printf -- '- wm-items.json: %s (%s bytes)\n' "$wm_sha" "$wm_bytes"
-            printf -- '- drops-index.json: %s (%s bytes)\n' "$drops_sha" "$drops_bytes"
-            printf '\nFor read-only recovery, supply this source SHA to Verify main-site item artifact release. The existing periodic mirror owns its own reconciliation.\n'
-          } >> "$GITHUB_STEP_SUMMARY"
-          python3 ../.github/scripts/dispatch_item_followups.py \
-            "$source_sha" "$wm_sha" "$wm_bytes" "$drops_sha" "$drops_bytes"
+          python3 -B .github/scripts/assets_item_batch.py catalog
+
+      - name: Request Item snapshot publication once
+        if: steps.producer.outputs.changed == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -B .github/scripts/dispatch_item_followups.py
 
       - name: Verify live delivery after an input or producer failure
         if: failure() && (steps.source.outcome == 'failure' || steps.producer.outcome == 'failure')

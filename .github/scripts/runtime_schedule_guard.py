@@ -126,11 +126,7 @@ def write_outputs(target: str, run_capture: bool) -> int:
     with open(output_path, "a", encoding="utf-8") as output:
         output.write(f"target={target}\n")
         output.write(f"run_capture={str(run_capture).lower()}\n")
-        output.write(
-            "item_names_path="
-            + (".item-source/data/item/item-names-zh.json" if os.environ.get("EVENT_NAME") == "workflow_run" else "data/item/item-names-zh.json")
-            + "\n"
-        )
+        output.write("item_names_path=data/item/item-names-zh.json\n")
     return 0
 
 

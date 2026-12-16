@@ -18,7 +18,7 @@ on:
       - 补齐物品检索缺失缩略图
       - 发布物品数据指针
       - Publish non-item runtime data
-      - Verify main-site item artifact release
+      - Verify Assets Item release
     types: [completed]
 
 permissions:

@@ -26,7 +26,7 @@ def parse_json(path):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("--source-root", required=True, help="Local Ws-Web root")
+    parser.add_argument("--source-root", required=True, help="Legacy source root. Production uses explicit Assets owners.")
     parser.add_argument("--assets-root", default=".", help="Local Ws-Web-assets root")
     parser.add_argument("--contract", default="item-artifact-contract.json")
     parser.add_argument("--report", help="Optional JSON report path")

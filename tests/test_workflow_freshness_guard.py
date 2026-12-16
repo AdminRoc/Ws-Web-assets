@@ -58,6 +58,14 @@ class WorkflowFreshnessGuardTests(unittest.TestCase):
             with self.subTest(latest=latest), self.assertRaises(ValueError):
                 should_run_capture("schedule", "false", latest, NOW, timedelta(minutes=50))
 
+    def test_direct_assets_producer_and_skipped_attempt(self):
+        run = {"id": 99, "conclusion": "success"}
+        step = {"name": "Build and commit the Assets catalog release", "conclusion": "success"}
+        jobs = [{"name": "build", "steps": [step], "conclusion": "success"}]
+        self.assertEqual(select_latest_producer_success([run], lambda _: jobs, "build"), run)
+        step["conclusion"] = "skipped"
+        self.assertIsNone(select_latest_producer_success([run], lambda _: jobs, "build"))
+
     def test_freshness_skip_does_not_count_as_producer_success(self):
         skipped = {"id": 2, "conclusion": "success", "updated_at": "2026-10-01T11:55:00Z"}
         completed = {"id": 1, "conclusion": "success", "updated_at": "2026-10-01T11:00:00Z"}

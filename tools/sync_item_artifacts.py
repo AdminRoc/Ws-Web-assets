@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Mirror the declared item artifacts from Ws-Web without modifying its source data."""
+"""Build the v1 manifest using each artifact's explicit owner and canonical LF bytes."""
 import argparse
 import hashlib
 import json
@@ -61,7 +61,7 @@ def validate_release_identity(release, contract):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("--source-root", required=True, help="Local Ws-Web root")
+    parser.add_argument("--source-root", required=True, help="Legacy source root. Production uses explicit Assets owners.")
     parser.add_argument("--assets-root", default=".", help="Local Ws-Web-assets root")
     parser.add_argument("--contract", default="item-artifact-contract.json")
     parser.add_argument("--dry-run", action="store_true")

@@ -72,6 +72,7 @@ jobs:
       - name: Checkout Ws-Web-assets
         uses: actions/checkout@v5
         with:
+          ref: main
           fetch-depth: 0
 
       - name: Checkout the pinned Ws-Web-core producers
@@ -80,19 +81,12 @@ jobs:
           repository: AdminRoc/Ws-Web-core
           ref: 12ae996b6be091bb485f3fd766580c90b5e7601b
           token: ${{ secrets.PRIVATE_REPO_PAT }}
+          persist-credentials: false
           path: .runtime-core
 
-      - name: Checkout only the declared item-name input from Ws-Web
-        if: github.event_name == 'workflow_run'
-        uses: actions/checkout@v5
-        with:
-          repository: AdminRoc/Ws-Web
-          ref: main
-          token: ${{ secrets.PRIVATE_REPO_PAT }}
-          path: .item-source
-          sparse-checkout: data/item/item-names-zh.json
-          sparse-checkout-cone-mode: false
-          fetch-depth: 1
+      - name: Validate all 13 committed Assets artifacts before use
+        if: needs.schedule_guard.outputs.target != 'rotation'
+        run: python3 -B tools/validate_item_artifacts.py --source-root .
 
       - name: Run the pinned Core regression suite
         working-directory: .runtime-core

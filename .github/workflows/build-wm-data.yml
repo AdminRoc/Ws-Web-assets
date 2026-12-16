@@ -1,4 +1,5 @@
 name: 构建物品检索数据(物品库+掉落反查)
+run-name: 构建物品检索数据(物品库+掉落反查) ${{ inputs.cf_schedule_fallback && '[cf-scheduler]' || '[manual]' }}
 
 # Public producer for the two item artifacts declared by item-artifact-contract.json.
 # The changed catalog pair and complete v1 release manifest share a single Assets commit.

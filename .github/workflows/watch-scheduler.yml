@@ -1,0 +1,57 @@
+name: Watch scheduler receipts
+
+# Independent of the Worker and all production completion events.
+on:
+  schedule:
+    - cron: '43 * * * *'
+  workflow_dispatch:
+
+permissions:
+  actions: read
+  contents: read
+
+concurrency:
+  group: independent-scheduler-watch
+  cancel-in-progress: false
+
+jobs:
+  watch:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /.github/scripts/github_read.py
+            /.github/scripts/dispatch_watch.py
+      - name: Inspect dispatch receipts
+        id: observe
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -B .github/scripts/dispatch_watch.py
+      # Preserve a vote in job metadata. No storage, repository or provider changes.
+      - name: Record recent receipt
+        if: steps.observe.outputs.state == 'ok' || steps.observe.outputs.state == 'partial'
+        run: echo 'A recent scheduled request was seen.'
+      - name: Record missing receipts
+        if: steps.observe.outputs.state == 'gap'
+        run: echo 'No recent marked requests on either pipeline.'
+      - name: Record long-running work
+        if: steps.observe.outputs.state == 'busy'
+        run: echo 'Inspect queue before treating this as scheduler downtime.'
+      - name: Record incomplete evidence
+        if: steps.observe.outputs.state == 'unknown'
+        run: echo 'No conclusion about the scheduler.'
+      - name: Report unavailable supervision separately
+        if: steps.observe.outputs.state == 'unavailable'
+        run: |
+          echo "::error::Supervision unavailable. No conclusion about Worker activity."
+          exit 1
+      - name: Flag repeated abnormal observations
+        if: github.event_name == 'schedule' && github.run_attempt == '1' && steps.observe.outputs.confirmed == 'true'
+        run: |
+          echo "::error::Check the scheduler watch summary before any recovery."
+          exit 1

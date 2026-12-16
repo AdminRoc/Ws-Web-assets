@@ -20,6 +20,7 @@ on:
       - Publish non-item runtime data
       - Verify Assets Item release
       - Audit public data delivery
+      - Watch scheduler receipts
     types: [completed]
 
 permissions:
@@ -36,9 +37,13 @@ jobs:
           script: |
             const run = context.payload.workflow_run;
             const audit = run.name === 'Audit public data delivery';
+            const watch = run.name === 'Watch scheduler receipts';
             if (audit && run.event !== 'workflow_run') return;
+            if (watch && (run.event !== 'schedule' || run.head_branch !== 'main' || run.run_attempt !== 1)) return;
             const title = `⚠️ 定时任务失败：${run.name}`;
-            const body = audit
+            const body = watch
+              ? `独立派发监督未通过。[检查运行摘要](${run.html_url})，区分连续缺少自动派发、排队阻塞和取证失败。不能据此断言 Cloudflare 停机。先查自然调度记录、队列和发布回执，勿直接重派或写入数据。`
+              : audit
               ? `跨仓只读巡检发现异常或证据不完整。请查看[运行摘要](${run.html_url})核对具体站点、生产步骤与活动版本。巡检本身不会写入或重试发布。`
               : `工作流 **${run.name}** 的一次定时运行失败了。\n\n` +
               `- 运行链接：${run.html_url}\n` +
@@ -53,7 +58,10 @@ jobs:
               state: 'open', labels: 'ci-failure', per_page: 100,
             });
             const hit = existing.data.find(i => i.title === title);
-            if (audit && hit) return; // One open incident, no repeat notifications.
+            if (watch && !hit && existing.data.length === 100) {
+              throw new Error('Incomplete alert inventory. Refusing to create a duplicate.');
+            }
+            if ((audit || watch) && hit) return; // One open incident, no repeat notifications.
             if (hit) {
               await github.rest.issues.createComment({
                 owner: context.repo.owner, repo: context.repo.repo,

@@ -5,15 +5,15 @@
   "artifacts": {
     "wm-items": {
       "path": "data/item/wm-items.json",
-      "sha256": "215223329461dae9708b2371635089376e69e9a165ca35a1e55041a7e7da92b3",
-      "bytes": 794191,
+      "sha256": "e9795f5a6f50facca1842545a8fb42eb8228a8391b849831069825d46017b751",
+      "bytes": 794195,
       "delivery": "raw-only",
       "kv_key": "wm_items_json"
     },
     "drops-index": {
       "path": "data/item/drops-index.json",
-      "sha256": "6fdb7537fbe4eda0df97e2e376f8d94d83d6aa9c108d8869659cf5786341c2f1",
-      "bytes": 5162069,
+      "sha256": "68261ed7cc210fb8eabebade7326f2a81d6c39f8de9811901d1f260b9ac2f43c",
+      "bytes": 5162072,
       "delivery": "raw-only",
       "kv_key": null
     },
@@ -95,5 +95,5 @@
       "kv_key": "manifest_json"
     }
   },
-  "release_id": "c272ca52111092fb8f9ca48a62c629e661eabeb5"
+  "release_id": "30764cdbc83e1d98a6de9e83a7be8114e8e67292"
 }

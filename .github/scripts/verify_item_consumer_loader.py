@@ -26,6 +26,10 @@ JAVASCRIPT_TYPES = {"application/javascript", "text/javascript", "application/x-
 # Add a pair before changing the loader contract, exercise ITEM_CHECKOUT and
 # keep the previous pair during deployment. No execution of network JavaScript.
 REVIEWED_INLINE = {
+    # Item 06a5e07: the existing snapshot timeout and markup guard, paired
+    # with the 20261221-read-health installer. Keep the previous pair for rollout.
+    ("f7da3619e620e30688d4eec230644f13ce6cdc6527e0c99b019829ac0c9097b6",
+     "a1ca1c17be8298fd40262bb7b898048353983a14e2550916f518a149438a4e4e"),
     ("8467c1f9910c63a8ba85d510a5357686ae4b255d1c95e939811a52c22998faaa",
      "1ee9393dcd2a01645cbea786b353e1c61116f7cfd7ab45fbce6eb024ce7a8355"),
 }

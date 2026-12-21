@@ -71,7 +71,7 @@ jobs:
         uses: actions/checkout@v5
         with:
           repository: AdminRoc/Ws-Web-core
-          ref: a5bb05a0b93d27fe0710c7b0d19dcef2dc3616af
+          ref: 1371aa63cf16ad49c787b8417b5b2698279277a9
           token: ${{ secrets.PRIVATE_REPO_PAT }}
           persist-credentials: false
           path: _private

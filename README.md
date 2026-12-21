@@ -62,3 +62,13 @@ The [delivery audit](.github/workflows/audit-data-delivery.yml) is read-only. A 
 Long-term maintenance prioritizes stable identifiers, verifiable localization, and continuity of published image mappings. An updated release should preserve unrelated records and previously verified images. A correction belongs in the producer or the relevant reviewed source so that it survives regeneration.
 
 When reporting a correction, supply the commit, artifact path, record identifier or exact English image key, and a source that supports the replacement. For a localization correction, include the corresponding original-language record and authoritative localized text. For an image correction, include the intended item or variant and the source image. These details let maintainers evaluate the change without introducing ambiguous aliases or breaking downstream lookups.
+
+### Snapshot transport alerts
+
+A single recovered transport error leaves a warning. Two errors during a single audit
+(including across sites) or another incident in either of the previous two completed
+automatic audits fail the check even if the bytes eventually verify. The marker step
+records the first attempt in Actions without storing payloads. A failed older comparison
+without a marker leaves recurrence unknown and blocks a clean result on a new incident.
+Unrecovered reads and integrity failures always block delivery acceptance. Existing
+read budgets, production schedules and the single-open-issue notification policy apply.

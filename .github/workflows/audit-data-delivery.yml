@@ -71,8 +71,13 @@ jobs:
         run: python3 -B -m unittest discover -s .github/audit-tests -p test_delivery_audit.py -v -b
 
       - name: Compare production steps, Git trees, capacity and live snapshots
+        id: delivery
         timeout-minutes: 20
         env:
           PYTHONPATH: _probe:_price/scripts:_relic/scripts
           GH_TOKEN: ${{ github.token }}
         run: python3 -B .github/scripts/delivery_audit.py
+
+      - name: Record snapshot transport incident
+        if: always() && steps.delivery.outputs.incident == 'true'
+        run: echo "Snapshot transport incident recorded for subsequent audits"

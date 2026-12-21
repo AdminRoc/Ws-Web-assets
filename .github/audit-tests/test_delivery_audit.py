@@ -406,3 +406,59 @@ class Capture(unittest.TestCase):
                 patch.object(a, "os", SimpleNamespace(getenv=lambda key: None)):
             self.assertEqual(a.main(), 1)
             self.assertEqual(f.call_count, len(a.edge.SITES))
+
+
+class TransportHealth(unittest.TestCase):
+    def test_markers_use_original_automatic_attempts_only(self):
+        api = Mock()
+        api.get.side_effect = [
+            {"workflow_runs": [dict(id=i, status="completed", conclusion="success")
+                               for i in (105, 104, 103, 102, 101)]}
+        ] + [
+            {"jobs": [{"steps": [{"name": a.MARKER, "conclusion": status}]}]}
+            for status in ("skipped", "success")]
+        self.assertEqual(a.recent_incidents(api, 104), [102])
+        keys = [c.args[0] for c in api.get.call_args_list]
+        self.assertIn("event=workflow_run", keys[0])
+        self.assertTrue(keys[1].endswith("/103/attempts/1/jobs"))
+        self.assertTrue(keys[2].endswith("/102/attempts/1/jobs"))
+
+    def test_recovered_read_and_repeated_failures(self):
+        for events, previous, expected in [([], [], False), (["price"], [], False),
+                (["price", "relic"], [], True), (["price"], [102], True),
+                (["price"], a.Unverified("history unavailable"), True)]:
+            report = a.Report()
+            with tempfile.TemporaryDirectory() as root:
+                output = Path(root) / "output"
+                with patch.dict(a.os.environ, GITHUB_ACTIONS="true", GITHUB_OUTPUT=str(output),
+                                GITHUB_RUN_ID="104"), patch.object(a, "recent_incidents",
+                                side_effect=[previous]) as history:
+                    a.network_health(report, events)
+                    self.assertEqual(report.failed, expected)
+                    self.assertEqual(history.called, bool(events))
+                    if events:
+                        self.assertEqual(output.read_text().strip(), "incident=true")
+
+    def test_failed_legacy_audit_or_broken_marker_cannot_attest_to_clean_reads(self):
+        for name in (a.MARKER, "Compare production steps, Git trees, capacity and live snapshots"):
+            api = Mock()
+            api.get.side_effect = [
+                {"workflow_runs": [dict(id=15, status="completed", conclusion="failure")]},
+                {"jobs": [{"steps": [{"name": name, "conclusion": "failure"}]}]}]
+            with self.assertRaises(a.Unverified):
+                a.recent_incidents(api, 16)
+
+    def test_only_safe_diagnostics_are_kept(self):
+        events = []
+        token = a._incidents.set(events)
+        try:
+            def probe(site, full, fetch):
+                return fetch("private", "start=10 count=3", 30)
+            error = a.HTTPError("private", 503, "secret", {"X-WFS-Stage":"chunk-read",
+                "X-WFS-Failed-Part":"11", "X-WFS-Read-Ms":"15000"}, None)
+            with patch.object(a.edge, "read_snapshot", probe), patch.object(a.edge, "read", side_effect=error):
+                with self.assertRaises(a.HTTPError):
+                    a.read_live("price")
+            self.assertEqual(events, ["price/start=10 count=3/503/chunk-read part=11 kv_ms=15000"])
+        finally:
+            a._incidents.reset(token)

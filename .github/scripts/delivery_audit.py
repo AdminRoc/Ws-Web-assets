@@ -1,5 +1,8 @@
 """Independent, read-only reconciliation. No dispatch, producer execution, checkout writes or KV token."""
 import json
+from contextvars import ContextVar
+from http.client import IncompleteRead
+from urllib.error import HTTPError
 import os
 import re
 import tempfile
@@ -139,6 +142,59 @@ def delivery(site, snap, receipt, report):
         report.add("FAIL", site + "/Git", "latest Git content differs " + evidence)
 
 
+_incidents = ContextVar("incidents", default=None)
+MARKER = "Record snapshot transport incident"
+
+
+def recent_incidents(api, current):
+    root = "repos/AdminRoc/Ws-Web-assets/actions/"
+    runs = api.get(root + "workflows/audit-data-delivery.yml/runs?branch=main&event=workflow_run&per_page=10")
+    previous = sorted((r for r in runs["workflow_runs"] if r["id"] < current
+                       and r["status"] == "completed" and r["conclusion"] in ("success", "failure")),
+                      key=lambda r: r["id"], reverse=True)[:2]
+    hits = []
+    uncertain = []
+    for run in previous:
+        rid = run["id"]
+        # The first automatic attempt remains evidence after a manual rerun.
+        jobs = api.get(root + f"runs/{rid}/attempts/1/jobs")["jobs"]
+        if len(jobs) != 1 or not jobs[0].get("steps"):
+            raise Unverified("missing audit steps")
+        steps = jobs[0]["steps"]
+        marks = [s["conclusion"] for s in steps if s["name"] == MARKER]
+        if marks == ["success"]:
+            hits.append(rid)
+        elif not marks:
+            # Pre-rollout jobs cannot attest to recovered reads. A failed
+            # comparison without a marker is not evidence of clean transport.
+            if any(s["name"] == "Compare production steps, Git trees, capacity and live snapshots"
+                   and s["conclusion"] == "failure" for s in steps):
+                uncertain.append(rid)
+        elif marks != ["skipped"]:
+            uncertain.append(rid)
+    if uncertain and not hits:
+        raise Unverified(f"prior audit missing reliable transport evidence {uncertain}")
+    return hits
+
+
+def network_health(report, events):
+    if not events:
+        return
+    counts = Counter(events)
+    report.add("FAIL" if len(events) >= 2 else "WARN", "transport",
+               "first failures and failed retries " + str(dict(counts)))
+    if os.getenv("GITHUB_ACTIONS") != "true" or not os.getenv("GITHUB_OUTPUT"):
+        return
+    with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf8") as output:
+        print("incident=true", file=output)
+    try:
+        hits = recent_incidents(Actions(time.monotonic() + 55), int(os.environ["GITHUB_RUN_ID"]))
+        if hits:
+            report.add("FAIL", "transport/recurring", f"also observed in automatic runs {hits}")
+    except Exception as error:
+        report.error("transport/history", error)
+
+
 def read_live(site):
     deadline = time.monotonic() + 95
 
@@ -146,7 +202,21 @@ def read_live(site):
         remaining = deadline - time.monotonic()
         if remaining <= 0:
             raise Unverified("site read time budget")
-        body = edge.read(url, label, min(remaining, timeout))
+        try:
+            body = edge.read(url, label, min(remaining, timeout))
+        except (OSError, IncompleteRead) as exc:
+            events = _incidents.get()
+            if events is not None:
+                status = str(exc.code) if isinstance(exc, HTTPError) else type(exc).__name__
+                stage = (exc.headers or {}).get("X-WFS-Stage") if isinstance(exc, HTTPError) else None
+                detail = ""
+                if stage == "chunk-read":
+                    part = exc.headers.get("X-WFS-Failed-Part", "")
+                    ms = exc.headers.get("X-WFS-Read-Ms", "")
+                    if re.fullmatch(r"[0-9]{1,2}", part) and re.fullmatch(r"[0-9]{1,6}", ms):
+                        detail = f" part={part} kv_ms={ms}"
+                events.append(f"{site}/{label}/{status}/{stage if stage in edge.STAGES else 'unmarked'}{detail}")
+            raise
         if body.lstrip().startswith(b"<"):
             raise Unverified("expected snapshot data, received markup")
         return body
@@ -229,7 +299,18 @@ def check_quality(site, snap, states, report, *, final=True):
 
 
 def main():
+    events = []
+    token = _incidents.set(events)
     report = Report()
+    try:
+        audit(report)
+    finally:
+        _incidents.reset(token)
+        network_health(report, events)
+    return report.finish()
+
+
+def audit(report):
     states = {}
     watched = {}
     api = Actions(time.monotonic() + 110)
@@ -276,7 +357,6 @@ def main():
             continue
         delivery(site, snap, receipt, report)
         check_quality(site, snap, states, report)
-    return report.finish()
 
 
 if __name__ == "__main__":

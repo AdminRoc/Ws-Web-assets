@@ -62,17 +62,151 @@ class GitEvidence(unittest.TestCase):
             with self.assertRaises(g.Unverified):
                 verify()
 
-    def test_in_flight_and_stale_are_distinct(self):
+    def test_unresolved_drift_always_fails(self):
         snap = SimpleNamespace(budget=a.edge.capacity({"x": 17}, 100),
                                bodies={"x": b"1"}, retries=0, pointer={"snapshot": {"slot": "b"}})
-        for age, active, problem in [(5, True, False), (4000, True, True), (5, False, True)]:
+        for age in (-1, 5, 1800, 4000):
             report = a.Report()
-            a.delivery("item", snap, g.GitReceipt("new", "old", False, 1, age), report, active)
-            self.assertEqual(problem, report.failed)
+            a.delivery("item", snap, g.GitReceipt("new", "old", False, 1, age), report)
+            self.assertTrue(report.failed)
 
     def test_sizing_rounds_each_file_independently(self):
         self.assertEqual(g.manifest_parts("price", raw({"files": {"a": {"bytes": 524289}},
                          "indexes": {"b": {"bytes": 2}}})), 4)
+
+
+class Reconciliation(unittest.TestCase):
+    def setUp(self):
+        self.report = a.Report()
+        self.old = SimpleNamespace(pointer={"data_revision":"42", "snapshot":{"slot":"b"}},
+                                   budget=a.edge.capacity({"x":17},100), bodies={"x":b"x"}, retries=0)
+        self.new = SimpleNamespace(**vars(self.old))
+        self.new.pointer = {"data_revision":"43", "snapshot":{"slot":"a"}}
+        self.drift = g.GitReceipt("new", "old", False, 1, 35)
+        self.ok = g.GitReceipt("new", "new", True, 1, 210)
+        self.states = {task.workflow:(42,False) for task in j.JOBS}
+        self.now = 0
+        def advance(seconds):
+            self.now += seconds
+        def stub(obj, key, **kwargs):
+            return self.enterContext(patch.object(obj, key, **kwargs))
+        stub(a.time, "monotonic", side_effect=lambda:self.now)
+        self.wait = stub(a.time, "sleep", side_effect=advance)
+        self.latest = stub(a,"latest",return_value=(43,"executed",False,[]))
+        self.real_read = a.read_live
+        self.live = stub(a,"read_live",return_value=self.new)
+        self.git = stub(a,"git_receipt",return_value=self.ok)
+        self.quality = stub(a,"check_quality")
+
+    def check(self, site="relic", deadline=820):
+        snap, receipt = a.reconcile(site,self.old,self.drift,self.states,{},self.report,deadline)
+        a.delivery(site,snap,receipt,self.report)
+        return snap
+
+    def test_dispatch_after_scan_and_publish_only_completion(self):
+        def observe(task, api, now, **kwargs):
+            return 42,"executed",task.workflow=="update-data" and self.now<130,["publish-only"]
+        self.latest.side_effect = observe
+        self.assertIs(self.check(),self.new)
+        self.assertEqual(self.now,130)
+        self.assertFalse(self.report.failed)
+        self.git.assert_called_once()
+        self.live.assert_called_once_with("relic")
+        self.quality.assert_called_once_with("relic",self.old,self.states,self.report,final=False)
+
+    def test_new_success_never_exempts_still_different_git(self):
+        self.git.return_value = self.drift
+        self.check()
+        self.assertTrue(self.report.failed)
+
+    def test_no_mismatch_never_sleeps_and_no_action_list_cache_reuse(self):
+        self.drift = self.ok
+        self.assertIs(self.check("price"),self.old)
+        self.latest.assert_not_called()
+        self.wait.assert_not_called()
+        api=j.Actions(100)
+        api.cache={"workflows/x.yml/runs?branch=main":{}, "runs/42/attempts/1/jobs":{}}
+        api.refresh_runs()
+        self.assertEqual(list(api.cache),["runs/42/attempts/1/jobs"])
+
+    def test_failed_publisher_does_not_relabel_the_original_capture(self):
+        task = next(t for t in j.JOBS if t.workflow=="sync-item-kv")
+        self.latest.side_effect=[(42,"executed",False,[]),g.BrokenRelease("publisher failed")]
+        with patch.object(a,"JOBS",(task,)), patch.object(a.edge,"SITES",("item",)):
+            self.live.return_value=self.old
+            self.git.return_value=self.drift
+            self.assertEqual(a.main(),1)
+            self.live.assert_called_once()
+            self.quality.assert_called_once()
+
+    def test_no_dispatch_or_unrelated_producer_cannot_suppress(self):
+        self.states["harvest-pinyin"] = (42,True)
+        self.git.return_value = self.drift
+        self.check("item")
+        self.assertTrue(self.report.failed)
+        self.assertEqual(self.now,20)
+        self.assertEqual({c.args[0].workflow for c in self.latest.call_args_list},{"sync-item-kv"})
+
+    def test_too_old_or_future_has_no_grace(self):
+        for age in (-1,1800,7200):
+            self.drift = g.GitReceipt("new","old",False,1,age)
+            self.check()
+            self.assertTrue(self.report.failed)
+        self.wait.assert_not_called()
+
+    def test_timeout_never_passes_as_pending(self):
+        self.latest.return_value = (42,"executed",True,[])
+        with self.assertRaises(g.BrokenRelease):
+            self.check()
+        self.assertEqual(self.now,260)
+        self.live.assert_not_called()
+
+    def test_expired_budget_and_failed_attempt_stop(self):
+        with self.assertRaises(g.Unverified):
+            self.check(deadline=10)
+        self.latest.side_effect = g.BrokenRelease("publisher failed")
+        with self.assertRaises(g.BrokenRelease):
+            self.check()
+        self.live.assert_not_called()
+
+    def test_price_refreshes_run_identity_even_if_git_already_matches(self):
+        self.drift = self.ok
+        self.old.pointer["data_revision"]="43"
+        self.assertIs(self.check("price"),self.new)
+        self.assertEqual(self.states["fetch-snapshots"],(43,False))
+
+    def test_healthy_no_delay_and_failed_new_read_never_uses_old_bytes(self):
+        self.drift = self.ok
+        self.assertIs(self.check(), self.old)
+        self.wait.assert_not_called()
+        self.live.side_effect = a.edge.PointerChanged()
+        self.old.pointer["data_revision"]="44"
+        with self.assertRaises(a.edge.PointerChanged):
+            self.check("price")
+
+    def test_missing_evidence_does_not_restart_a_rate_limited_read(self):
+        del self.states["update-data"]
+        with self.assertRaises(g.Unverified):
+            self.check()
+        self.latest.assert_not_called()
+
+    def test_markup_instead_of_json_is_unknown_and_never_retried(self):
+        with patch.object(a.edge, "read", return_value=b" <script>challenge</script>") as read:
+            with self.assertRaisesRegex(g.Unverified, "received markup"):
+                self.real_read("item")
+            read.assert_called_once()
+
+    def test_one_pointer_switch_restarts_but_a_second_is_unknown(self):
+        for response, expected in [(self.old,0), (a.edge.PointerChanged(),1)]:
+            with patch.object(a,"JOBS",()), patch.object(a.edge,"SITES",("item",)), \
+                    patch.object(a,"read_live",side_effect=[a.edge.PointerChanged(),response]) as read:
+                self.assertEqual(a.main(),expected)
+                self.assertEqual(read.call_count,2)
+
+    def test_partial_quality_failure_is_sticky(self):
+        self.quality.side_effect = lambda *args, **kwargs:self.report.add("FAIL","capture","incomplete")
+        self.check()
+        self.assertTrue(self.report.failed)
 
 
 class Runs(unittest.TestCase):
@@ -107,6 +241,41 @@ class Runs(unittest.TestCase):
                                     {"total_count": 1, "jobs": [guard]},
                                     {"total_count": 1, "jobs": [self.job]}]
         self.assertEqual(j.latest(self.task, self.api, self.now), (42, "executed", False, ["guard"]))
+
+    def test_publish_only_dispatch_after_scan_uses_fresh_attempt_evidence(self):
+        task = next(t for t in j.JOBS if t.workflow=="update-data")
+        previous = dict(self.run,path=".github/workflows/update-data.yml")
+        publisher = dict(previous,id=43,status="in_progress",conclusion=None)
+        job = self.make_job(task)
+        job["steps"].extend([{"name":"Restore verified prior prices after an incomplete refresh","conclusion":"skipped"},
+                             {"name":"Build Price Database (B)","conclusion":"success"}])
+        publishing = self.make_job(task)
+        publishing["run_id"]=43
+        publishing["steps"][0]["conclusion"]="skipped"
+        publishing["steps"].append({"name":"Verify committed relic release manifest","conclusion":"success"})
+        observed=set()
+        api=j.Actions(time.monotonic()+20)
+        def fixture(key):
+            if "workflow_runs" in key or "/runs?" in key:
+                return {"workflow_runs":[publisher,previous]}
+            return {"total_count":1,"jobs":[publishing if "/43/" in key else job]}
+        api.get=fixture
+        self.assertEqual(j.latest(task,api,self.now,watched=observed),(42,"executed",True,[]))
+        self.assertEqual(observed,{(43,2)})
+        publisher.update(status="completed",conclusion="success")
+        self.assertEqual(j.latest(task,api,self.now,watched=observed),(42,"executed",False,["publish-only"]))
+        self.assertFalse(observed)
+
+    def test_pending_attempt_cannot_disappear_or_be_hidden_by_newer_success(self):
+        observed = {(43,1)}
+        self.api.get.side_effect = [{"workflow_runs":[self.run]}]
+        with self.assertRaises(g.Unverified):
+            j.latest(self.task,self.api,self.now,watched=observed)
+        failed = dict(self.run,id=43,run_attempt=1,conclusion="failure")
+        self.api.get.side_effect = [{"workflow_runs":[dict(self.run,id=44),failed]},
+                                    {"total_count":1,"jobs":[dict(self.job,run_id=43,run_attempt=1)]}]
+        with self.assertRaises(g.BrokenRelease):
+            j.latest(self.task,self.api,self.now,watched=observed)
 
     def test_failed_newer_attempt_cannot_borrow_an_older_success(self):
         failed = dict(self.run, id=43, conclusion="failure")

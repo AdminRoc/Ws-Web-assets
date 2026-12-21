@@ -20,7 +20,7 @@ concurrency:
 jobs:
   audit:
     if: github.ref == 'refs/heads/main'
-    timeout-minutes: 15
+    timeout-minutes: 24
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
@@ -71,7 +71,7 @@ jobs:
         run: python3 -B -m unittest discover -s .github/audit-tests -p test_delivery_audit.py -v -b
 
       - name: Compare production steps, Git trees, capacity and live snapshots
-        timeout-minutes: 11
+        timeout-minutes: 20
         env:
           PYTHONPATH: _probe:_price/scripts:_relic/scripts
           GH_TOKEN: ${{ github.token }}

@@ -153,6 +153,141 @@ class Response:
         return self.body
 
 
+class ProtectedSlotTests(unittest.TestCase):
+    def setUp(self):
+        self.base = {"generation": "17", "snapshot": {"slot": "a", "switched_at": 1000000}}
+        self.now = 1120
+        self.missing = urllib.error.HTTPError("https://fixture.invalid", 404, "absent", {}, None)
+        self.conflict = urllib.error.HTTPError("https://fixture.invalid", 409, "conflict",
+                                               {"X-WFS-Stage": "slot-cooldown", "Retry-After":"2"}, None)
+        patch = lambda *a, **k: self.enterContext(mock.patch.object(*a, **k))
+        patch(MODULE.time, "time", side_effect=lambda: self.now)
+        self.wait = patch(MODULE.time, "sleep", side_effect=self.advance)
+        self.head = patch(MODULE, "verify_remote_head")
+        self.active = patch(MODULE, "current_pointer", return_value=self.base)
+        self.read = patch(MODULE, "get", side_effect=[self.missing, self.missing])
+        self.file = patch(MODULE, "snapshot_file", return_value=b"x")
+        self.send = patch(MODULE.urllib.request, "urlopen", side_effect=[self.conflict, Response()])
+
+    def advance(self, seconds):
+        self.now += seconds
+
+    def stage(self):
+        return MODULE.stage_snapshot("c"*40, self.base, {"x": b"x"}, "fixture", {})
+
+    def test_waits_before_first_write_and_rechecks_both_guards(self):
+        def send(request, timeout):
+            self.assertEqual(self.now, 1182)
+            self.head.assert_called_once_with("c"*40)
+            self.active.assert_called_once()
+            self.assertEqual(request.get_header("X-wfs-base"), "a:17")
+            return Response()
+        self.send.side_effect = send
+        self.assertEqual(self.stage()["slot"], "b")
+        self.assertEqual(self.send.call_count, 1)
+
+    def test_future_clock_never_writes(self):
+        self.now = 996
+        with self.assertRaises(SystemExit):
+            self.stage()
+        self.send.assert_not_called()
+        self.wait.assert_not_called()
+
+    def test_moved_head_during_protection(self):
+        self.head.side_effect = SystemExit("moved")
+        with self.assertRaises(SystemExit):
+            self.stage()
+        self.send.assert_not_called()
+
+    def test_changed_slot_before_first_write(self):
+        self.active.return_value = dict(self.base, generation="18")
+        with self.assertRaises(SystemExit):
+            self.stage()
+        self.send.assert_not_called()
+
+    def test_one_fenced_replay_only_after_confirmed_absence(self):
+        self.stage()
+        self.assertEqual(self.send.call_count, 2)
+        self.assertEqual(self.head.call_count, 2)
+        self.assertEqual(self.wait.call_args_list, [mock.call(62), mock.call(65), mock.call(65)])
+        self.assertIs(self.send.call_args_list[0].args[0], self.send.call_args_list[1].args[0])
+        self.assertEqual(self.file.call_count, 2)
+
+    def test_visible_after_conflict_skips_replay(self):
+        self.read.side_effect = [self.missing, b"x"]
+        self.stage()
+        self.send.assert_called_once()
+        self.assertEqual(self.file.call_count, 2)
+
+    def test_changed_generation_or_switch_time_never_replays(self):
+        self.now = 1190
+        for reads in range(3):
+            with self.subTest(reads=reads):
+                self.now = 1190
+                self.active.side_effect = [self.base]*reads + [dict(self.base, generation="18")]
+                self.send.reset_mock()
+                self.send.side_effect = self.conflict
+                self.read.side_effect = self.missing
+                with self.assertRaises(SystemExit):
+                    self.stage()
+                self.send.assert_called_once()
+
+    def test_pointer_switch_during_readback_stops_retry(self):
+        self.now = 1183
+        self.active.side_effect = [self.base, self.base,
+                                   dict(self.base, snapshot={"slot":"a","switched_at":1000001})]
+        with self.assertRaisesRegex(SystemExit, "changed before conflict retry"):
+            self.stage()
+        self.send.assert_called_once()
+
+    def test_valid_retry_after_is_a_floor_not_a_reset_of_budget(self):
+        self.conflict.headers["Retry-After"] = "90"
+        self.stage()
+        self.assertIn(mock.call(90), self.wait.call_args_list)
+        self.assertEqual(self.send.call_count, 2)
+
+    def test_second_shard_does_not_get_another_conflict_budget(self):
+        self.now = 1184
+        self.read.side_effect = self.missing
+        self.send.side_effect = [self.conflict, Response(), self.conflict]
+        with self.assertRaises(urllib.error.HTTPError):
+            MODULE.stage_snapshot("c"*40,self.base,{"x":b"x","y":b"y"},"fixture",{})
+        self.assertEqual(self.send.call_count,3)
+        self.wait.assert_called_once_with(65)
+
+    def test_repeated_conflict_is_fatal(self):
+        self.send.side_effect = self.conflict
+        with self.assertRaises(urllib.error.HTTPError):
+            self.stage()
+        self.assertEqual(self.send.call_count, 2)
+
+    def test_ambiguous_or_invalid_reads_never_replay(self):
+        for outcome in (b"other", TimeoutError(), ConnectionResetError()):
+            self.now = 1185
+            self.read.side_effect = [self.missing, outcome]
+            self.send.reset_mock()
+            self.send.side_effect = self.conflict
+            with self.assertRaises((SystemExit, TimeoutError, ConnectionResetError)):
+                self.stage()
+            self.send.assert_called_once()
+
+    def test_old_unmarked_other_stage_and_excessive_retry_after(self):
+        for age, headers in [(246, {"X-WFS-Stage":"slot-cooldown","Retry-After":"2"}), (190, {}),
+                             (190, {"X-WFS-Stage":"base-read","Retry-After":"1"}),
+                             (190, {"X-WFS-Stage":"slot-cooldown"}),
+                             (190, {"X-WFS-Stage":"slot-cooldown","Retry-After":"400"}),
+                             (190, {"X-WFS-Stage":"chunk-write"}),
+                             (190, {"X-WFS-Stage":"base-read", "Retry-After":"400"})]:
+            self.now = 1000 + age
+            self.read.side_effect = self.missing
+            self.send.reset_mock()
+            self.send.side_effect = urllib.error.HTTPError("https://fixture.invalid",409,"busy",headers,None)
+            with self.assertRaises((SystemExit, urllib.error.HTTPError)):
+                self.stage()
+            self.send.assert_called_once()
+            self.wait.assert_not_called()
+
+
 class ItemPointerTests(unittest.TestCase):
     @mock.patch.object(MODULE.time, "sleep")
     @mock.patch.object(MODULE.urllib.request, "urlopen")

@@ -40,7 +40,7 @@ def sha(raw):
 
 def edge_stage(error):
     value = (getattr(error, "headers", None) or {}).get("X-WFS-Stage")
-    allowed = {"kv-read", "base-read", "chunk-body", "chunk-write", "chunk-read",
+    allowed = {"kv-read", "base-read", "slot-cooldown", "chunk-body", "chunk-write", "chunk-read",
                "chunk-decode", "chunk-ready", "pointer-write", "validate"}
     return value if value in allowed else "unmarked"
 
@@ -274,6 +274,27 @@ def stage_snapshot(commit, previous, payloads, token, pointer):
     print(f"KV candidate slot={slot} shards={len(chunks)}/{SLOT_CHUNKS} shard_value_bytes={encoded}", flush=True)
 
     base = active_base(previous)
+    # The artifact endpoint protects BOTH slots for 180 s after a switch.
+    # A serial workflow lock does not imply that the protection has expired.
+    if previous["snapshot"]["switched_at"] > 2**53 - 1:
+        raise SystemExit("Invalid switch timestamp")
+    switched = previous["snapshot"]["switched_at"] / 1000
+    elapsed = time.time() - switched
+    if elapsed < -3:
+        raise SystemExit("Active switch time is in the future; refusing staging")
+
+    def confirm_base():
+        verify_remote_head(commit)
+        if current_pointer() != previous:
+            raise SystemExit("Active pointer changed during slot protection")
+        if time.time() - switched < 180:
+            raise SystemExit("Slot protection has not expired")
+
+    if elapsed < 182:
+        print(f"Waiting {182-elapsed:.1f}s for inactive slot protection", flush=True)
+        time.sleep(182 - elapsed)
+        confirm_base()
+    conflict_checked = False
     last_write = {}
     writes = {}
     recovery_wait = 0
@@ -286,11 +307,15 @@ def stage_snapshot(commit, previous, payloads, token, pointer):
         time.sleep(seconds)
 
     def stage_chunk(index, chunk):
+        nonlocal conflict_checked
         url = snapshot_url(commit, slot, index, 1)
 
-        def present():
+        def present(strict=False):
             try:
-                return get(url + "&v=" + str(time.time_ns()), attempts=4) == chunk
+                actual = get(url + "&v=" + str(time.time_ns()), attempts=4)
+                if strict and actual != chunk:
+                    raise SystemExit("Conflicting candidate bytes after 409")
+                return actual == chunk
             except urllib.error.HTTPError as error:
                 if error.code != 404:
                     raise
@@ -324,6 +349,27 @@ def stage_snapshot(commit, previous, payloads, token, pointer):
                 code = getattr(error, "code", None)
                 print(f"Chunk {index} POST status={code} stage={edge_stage(error)} "
                       f"elapsed={time.monotonic()-started:.1f}s attempt={attempt+1}/2", file=sys.stderr, flush=True)
+                # Legacy base-read conflates cooldown and stale fences. Only
+                # an explicit cooldown can be reconciled once per release.
+                # The pointer POST is never replayed, even on a 409.
+                if (code == 409 and edge_stage(error) == "slot-cooldown" and not attempt
+                        and not conflict_checked and 180 <= time.time() - switched <= 245):
+                    hint = (error.headers or {}).get("Retry-After", "")
+                    if not hint.isascii() or not hint.isdecimal() or not 1 <= int(hint) <= 105:
+                        raise
+                    conflict_checked = True
+                    if current_pointer() != previous:
+                        raise SystemExit("Active pointer changed on shard conflict") from error
+                    pause = max(65, int(hint))
+                    wait_for_readback(pause)
+                    confirm_base()
+                    if present(strict=True):
+                        print(f"Chunk {index} verified after 409; no replay", flush=True)
+                        return
+                    if current_pointer() != previous:
+                        raise SystemExit("Active pointer changed before conflict retry")
+                    print(f"Chunk {index} still absent after 409; one guarded retry", flush=True)
+                    continue
                 if code in REJECTED_WRITES or (code is not None and 400 <= code < 500):
                     raise
                 pause = retry_delay((getattr(error, "headers", None) or {}).get("Retry-After"), 5)

@@ -55,6 +55,10 @@ For an image served through jsDelivr, append the manifest value to `https://cdn.
 
 The [item build](.github/workflows/build-wm-data.yml) generates and validates the contracted artifacts. The [item publication workflow](.github/workflows/sync-item-kv.yml) verifies the committed release before updating the application delivery snapshot. [Runtime publication](.github/workflows/publish-runtime-data.yml) follows its own artifact contract.
 
+After an Item slot switch the publisher waits for the three-minute protection interval and checks the active pointer and remote branch again. Only an explicit cooldown on a shard can allow a single guarded retry after readback. An ambiguous conflict stops publication. The final pointer write is never replayed.
+
+The [delivery audit](.github/workflows/audit-data-delivery.yml) is read-only. A recent mismatch starts a bounded recheck of the relevant publisher attempts, live snapshot and Git tree. An in-flight run alone cannot clear a mismatch. Unresolved drift, missing evidence, timeouts and failed attempts fail the audit. A publish-only run cannot refresh the capture timestamp.
+
 Long-term maintenance prioritizes stable identifiers, verifiable localization, and continuity of published image mappings. An updated release should preserve unrelated records and previously verified images. A correction belongs in the producer or the relevant reviewed source so that it survives regeneration.
 
 When reporting a correction, supply the commit, artifact path, record identifier or exact English image key, and a source that supports the replacement. For a localization correction, include the corresponding original-language record and authoritative localized text. For an image correction, include the intended item or variant and the source image. These details let maintainers evaluate the change without introducing ambiguous aliases or breaking downstream lookups.

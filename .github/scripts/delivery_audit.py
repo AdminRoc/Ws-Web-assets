@@ -101,7 +101,7 @@ class Report:
         row = f"{status} {label} {message}"
         self.lines.append(row)
         prefix = {"FAIL": "::error::", "UNKNOWN": "::error::",
-                  "WARN": "::warning::", "PENDING": "::warning::"}.get(status, "")
+                  "WARN": "::warning::"}.get(status, "")
         print(prefix + row, flush=True)
 
     def error(self, label, error):
@@ -124,7 +124,7 @@ class Report:
         return int(self.failed)
 
 
-def delivery(site, snap, receipt, report, pending):
+def delivery(site, snap, receipt, report):
     budget = snap.budget
     delta = "unknown" if receipt.previous_parts is None or not receipt.current else f"{budget.parts-receipt.previous_parts:+d}"
     report.add("WARN" if budget.warnings else "OK", site + "/capacity",
@@ -135,8 +135,6 @@ def delivery(site, snap, receipt, report, pending):
                 f"slot={snap.pointer['snapshot']['slot']}")
     if receipt.current:
         report.add("OK", site + "/Git", evidence)
-    elif pending and 0 <= receipt.age_seconds < 1800:
-        report.add("PENDING", site + "/Git", "recent revision in flight " + evidence)
     else:
         report.add("FAIL", site + "/Git", "latest Git content differs " + evidence)
 
@@ -148,7 +146,10 @@ def read_live(site):
         remaining = deadline - time.monotonic()
         if remaining <= 0:
             raise Unverified("site read time budget")
-        return edge.read(url, label, min(remaining, timeout))
+        body = edge.read(url, label, min(remaining, timeout))
+        if body.lstrip().startswith(b"<"):
+            raise Unverified("expected snapshot data, received markup")
+        return body
 
     result = edge.read_snapshot(site, True, fetch)
     if time.monotonic() > deadline:
@@ -156,49 +157,125 @@ def read_live(site):
     return result
 
 
+PUBLISHERS = {
+    "item": ("sync-item-kv",),
+    "price": ("fetch-snapshots",),
+    "relic": ("update-data", "monitor-relic-dates"),
+}
+
+
+def reconcile(site, snap, receipt, states, watched, report, deadline):
+    """A pending workflow buys time, never a successful audit result."""
+    if not receipt.current and not 0 <= receipt.age_seconds < 1800:
+        return snap, receipt
+    price_id = states.get("fetch-snapshots", (None, False))[0]
+    if receipt.current and (site != "price" or str(price_id) == snap.pointer["data_revision"]):
+        return snap, receipt
+
+    # Initial Actions scan may predate a dispatch. Only poll workflows that
+    # actually publish this site. Keep immutable completed job receipts cached.
+    check_quality(site, snap, states, report, final=False)
+    if snap.budget.warnings or snap.retries:
+        report.add("WARN", site + "/initial", f"pressure={snap.budget.warnings} retries={snap.retries}")
+    tasks = [t for t in JOBS if t.workflow in PUBLISHERS[site]]
+    if not tasks or any(task.workflow not in states for task in tasks):
+        raise Unverified("initial publication evidence unavailable")
+    api = Actions(min(deadline, time.monotonic() + 310))
+    report.add("PENDING", site + "/Git", f"checking transition active={receipt.active} main={receipt.head}")
+    for pause in (0, 20, 45, 65, 65, 65):
+        if time.monotonic() + pause >= api.deadline:
+            raise Unverified("publication reconciliation deadline")
+        if pause:
+            time.sleep(pause)
+        api.refresh_runs()
+        busy = False
+        for task in tasks:
+            attempts = watched.setdefault(task.workflow, set())
+            rid, status, running, _ = latest(task, api, datetime.now(timezone.utc), watched=attempts)
+            states[task.workflow] = (rid, running)
+            busy |= running or bool(attempts)
+            if attempts:
+                report.add("INFO", task.workflow, f"waiting for run/attempt {sorted(attempts)}")
+            if status == "retained-quotes":
+                report.add("WARN", task.workflow, f"run={rid} retained-quotes")
+        if busy:
+            continue
+        if time.monotonic() >= api.deadline:
+            raise Unverified("publisher evidence exceeded deadline")
+        # Allow a single short propagation window when the run just ended.
+        if not pause:
+            continue
+        fresh = read_live(site)
+        final = git_receipt(site, fresh, time.monotonic() + 60)
+        report.add("INFO", site + "/recheck", f"active={final.active} main={final.head}")
+        return fresh, final
+    raise BrokenRelease("publication still unfinished at end of bounded recheck")
+
+
+def check_quality(site, snap, states, report, *, final=True):
+    try:
+        if site == "price":
+            run = states.get("fetch-snapshots", (None, False))
+            counts = price_quality(snap, run[0] if final else None)
+            report.add("OK", site + "/capture", counts)
+        elif site == "relic":
+            results = relic_quality(snap.bodies)
+            report.add("WARN" if results["error"] else "OK", site + "/quotes",
+                       f"sampled={results['sampled']} insufficient={results['insufficient-orders']} errors={results['error']}")
+        else:
+            report.add("OK", site + "/catalog", item_quality(snap.bodies))
+    except Exception as error:
+        report.error(site + "/quality", error)
+
+
 def main():
     report = Report()
     states = {}
+    watched = {}
     api = Actions(time.monotonic() + 110)
     now = datetime.now(timezone.utc)
     for task in JOBS:
         try:
-            rid, status, pending, skips = latest(task, api, now)
+            rid, status, pending, skips = latest(task, api, now, watched=watched.setdefault(task.workflow, set()))
             states[task.workflow] = (rid, pending)
             level = "WARN" if status == "retained-quotes" else "OK"
             report.add(level, task.workflow, f"run={rid} {status} newer_in_progress={pending} excluded={','.join(skips) or 'none'}")
         except Exception as error:
             report.error(task.workflow, error)
 
+    # Reserve room in the 20-minute step for final snapshot/Git reads and
+    # the other sites, even when an earlier publication is stuck.
+    deadline = time.monotonic() + 680
     for site in edge.SITES:
-        pending = any(states.get(t.workflow, (None, False))[1] for t in JOBS if t.site == site
-                      and t.workflow not in ("harvest-icons", "harvest-wiki-icons", "publish-runtime-data"))
         try:
-            snap = read_live(site)
+            try:
+                snap = read_live(site)
+            except edge.PointerChanged:
+                report.add("WARN", site + "/snapshot", "pointer switched; restarting complete read once")
+                snap = read_live(site)
         except Exception as error:
             report.error(site + "/snapshot", error)
             continue
         try:
             receipt = git_receipt(site, snap, time.monotonic() + 60)
-            delivery(site, snap, receipt, report, pending)
         except Exception as error:
             # The KV inventory remains useful if Git is rate-limited or unreachable.
             report.add("WARN" if snap.budget.warnings else "OK", site + "/capacity",
                        snap.budget.summary() + " parts_delta=unknown")
             report.error(site + "/Git", error)
+            check_quality(site, snap, states, report)
+            continue
         try:
-            if site == "price":
-                run = states.get("fetch-snapshots", (None, False))
-                counts = price_quality(snap, None if run[1] else run[0])
-                report.add("OK", site + "/capture", counts)
-            elif site == "relic":
-                results = relic_quality(snap.bodies)
-                report.add("WARN" if results["error"] else "OK", site + "/quotes",
-                           f"sampled={results['sampled']} insufficient={results['insufficient-orders']} errors={results['error']}")
-            else:
-                report.add("OK", site + "/catalog", item_quality(snap.bodies))
+            snap, receipt = reconcile(site, snap, receipt, states, watched, report, deadline)
         except Exception as error:
-            report.error(site + "/quality", error)
+            # The original snapshot was checked before the wait. Never
+            # compare that old capture with a newer producer's run ID.
+            report.add("WARN" if snap.budget.warnings else "INFO", site + "/capacity",
+                       snap.budget.summary() + " parts_delta=unknown")
+            report.error(site + "/Git", error)
+            continue
+        delivery(site, snap, receipt, report)
+        check_quality(site, snap, states, report)
     return report.finish()
 
 

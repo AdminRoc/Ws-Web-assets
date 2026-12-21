@@ -58,6 +58,11 @@ class Actions:
         self.remaining = 36
         self.cache = {}
 
+    def refresh_runs(self):
+        # Completed job evidence belongs to an immutable attempt. Run lists
+        # are mutable and can change between the scan and the Git comparison.
+        self.cache = {key: value for key, value in self.cache.items() if "/attempts/" in key}
+
     def get(self, key):
         if key in self.cache:
             return self.cache[key]
@@ -123,9 +128,25 @@ def attempt_result(task, run, jobs):
     return "executed"
 
 
-def latest(task, api, now):
+def latest(task, api, now, *, watched=None):
     prefix = "repos/AdminRoc/" + REPOS[task.site] + "/actions/"
     page = api.get(prefix + "workflows/" + task.workflow + ".yml/runs?branch=main&per_page=8&exclude_pull_requests=true")
+    if watched is not None:
+        # Keep tracking the exact attempts observed in flight, even if a
+        # newer success has moved them below the latest producer.
+        attempts = {(r["id"], r["run_attempt"]): r for r in page["workflow_runs"]}
+        for key in list(watched):
+            run = attempts.get(key)
+            if not run or run["head_branch"] != "main" or run["path"] != ".github/workflows/" + task.workflow + ".yml":
+                raise Unverified("observed publisher attempt no longer verifiable")
+            if run["status"] != "completed":
+                continue
+            rid, attempt = key
+            result = api.get(prefix + f"runs/{rid}/attempts/{attempt}/jobs?per_page=100")
+            if len(result["jobs"]) != result["total_count"]:
+                raise Unverified("incomplete publisher evidence")
+            attempt_result(task, run, result["jobs"])
+            watched.remove(key)
     pending = False
     skipped = []
     for run in page["workflow_runs"]:
@@ -143,6 +164,8 @@ def latest(task, api, now):
         if run["status"] != "completed":
             if age > 2 * 3600:
                 raise BrokenRelease("workflow still incomplete after two hours")
+            if watched is not None:
+                watched.add((rid, attempt))
             pending = True
             continue
         print(f"  {task.workflow} run={rid} attempt={attempt} age_h={age/3600:.2f}")

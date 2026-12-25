@@ -462,3 +462,32 @@ class TransportHealth(unittest.TestCase):
             self.assertEqual(events, ["price/start=10 count=3/503/chunk-read part=11 kv_ms=15000"])
         finally:
             a._incidents.reset(token)
+
+
+class PipelineEvidence(unittest.TestCase):
+    def test_capacity_and_clocks(self):
+        for percent, threshold in [(74,0),(75,75),(84,75),(85,85),(94,85),(95,95)]:
+            budget = SimpleNamespace(parts=1, largest=1, pointer_bytes=(percent*a.edge.MAX_POINTER+99)//100)
+            self.assertEqual(a.capacity_level(budget), threshold)
+        now = datetime(2026,12,25,13,tzinfo=timezone.utc)
+        self.assertEqual(a.describe_age("2026-12-25T09:32:48Z", now), "207m")
+        self.assertEqual(a.describe_age("2026-12-25T14:00:00Z", now), "future")
+        self.assertEqual(a.describe_age(None, now), "unknown")
+
+    def test_independent_catalogs_and_reused_slugs(self):
+        item = SimpleNamespace(bodies={"wm-items.json":raw({"items":[{"slug":"a","id":"stable"}]})})
+        for ids, level in [({"a":"stable"},"OK"),({"b":"stable"},"WARN"),({"a":"different"},"FAIL")]:
+            report = a.Report()
+            price = SimpleNamespace(bodies={"meta/wm-identities.json":raw({"items":ids}),
+                "meta/items.json":raw({"items":{k:{} for k in ids}})})
+            a.compare_identities(item, price, report)
+            self.assertTrue(report.lines[-1].startswith(level))
+
+    def test_partial_is_failure_even_after_delivery(self):
+        task = next(task for task in j.JOBS if task.workflow == "fetch-snapshots")
+        run = dict(id=42, run_attempt=1, conclusion="failure")
+        steps = [dict(name=name,conclusion="success") for name in
+                 ["提交并推送","Verify Price capture coverage","Verify and publish price raw release pointer"]]
+        steps.append(dict(name="Report incomplete Price capture", conclusion="failure"))
+        with self.assertRaisesRegex(g.BrokenRelease,"partial capture"):
+            j.attempt_result(task,run,[dict(name="fetch",run_id=42,run_attempt=1,steps=steps)])

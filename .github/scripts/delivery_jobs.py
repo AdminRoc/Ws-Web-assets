@@ -107,6 +107,14 @@ def attempt_result(task, run, jobs):
     if job.get("run_id") != run["id"] or job.get("run_attempt") != run["run_attempt"]:
         raise Unverified("job attempt mismatch")
     if run["conclusion"] != "success":
+        if task.workflow == "fetch-snapshots":
+            steps = job.get("steps") or []
+            ok = {s.get("name") for s in steps if s.get("conclusion") == "success"}
+            bad = [s.get("name") for s in steps if s.get("conclusion") == "failure"]
+            if (bad == ["Report incomplete Price capture"] and
+                    {"提交并推送", "Verify Price capture coverage",
+                     "Verify and publish price raw release pointer"} <= ok):
+                raise BrokenRelease(f"Price run {run['id']} partial capture; publication verified; do not replay")
         raise BrokenRelease("most recent completed workflow failed")
     if job["conclusion"] == "skipped":
         return "guard"

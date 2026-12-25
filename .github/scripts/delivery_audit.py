@@ -127,15 +127,67 @@ class Report:
         return int(self.failed)
 
 
+def capacity_level(budget):
+    ratios = (budget.parts / edge.MAX_PARTS, budget.largest / edge.MAX_FILE_PARTS,
+              budget.pointer_bytes / edge.MAX_POINTER)
+    return next((level for level in (95, 85, 75) if max(ratios) >= level / 100), 0)
+
+
+def describe_age(value, now):
+    if not isinstance(value, str):
+        return "unknown"
+    try:
+        observed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+        if observed.tzinfo is None:
+            return "unknown"
+        minutes = int((now - observed).total_seconds() // 60)
+        return "future" if minutes < -5 else f"{max(0, minutes)}m"
+    except (ValueError, OverflowError):
+        return "unknown"
+
+
+def freshness(site, snap, report):
+    now = datetime.now(timezone.utc)
+    bodies = snap.bodies
+    if site == "price":
+        meta = decode(bodies["meta/latest.json"])
+        avg = decode(bodies["meta/item-averages.json"])
+        clocks = {"capture": meta.get("last_snapshot"), "generated": meta.get("generated"),
+                  "item_baseline": avg.get("source", {}).get("captured_at")}
+    elif site == "relic":
+        prices = decode(bodies["prices.json"])
+        obs = prices.get("observations", {})
+        retained = [v.get("sampledAt") for v in prices["items"].values()
+                    if v.get("sampleState") in ("error-retained", "insufficient-orders")]
+        report.add("INFO", "relic/history", f"retained={len(retained)} "
+                   f"oldest_retained_age={describe_age(min(filter(None, retained), default=None), now)}")
+        clocks = {"observed": max((v["observedAt"] for v in obs.values()), default=None),
+                  "sample": max((v["observedAt"] for v in obs.values() if v["state"]=="sampled"), default=None)}
+    else:
+        return
+    clocks["published"] = snap.pointer.get("published_at")
+    ages = {key: describe_age(value, now) for key, value in clocks.items()}
+    # Warning only: allow two normal 4h cycles plus 1h of production time.
+    stale = any(not v.endswith("m") or int(v[:-1]) > 540 for v in ages.values())
+    report.add("WARN" if stale else "INFO", site + "/age",
+               " ".join(f"{key}={value}" for key, value in ages.items()))
+
+
 def delivery(site, snap, receipt, report):
     budget = snap.budget
     delta = "unknown" if receipt.previous_parts is None or not receipt.current else f"{budget.parts-receipt.previous_parts:+d}"
-    report.add("WARN" if budget.warnings else "OK", site + "/capacity",
-               f"{budget.summary()} parts_delta={delta} pressure={','.join(budget.warnings) or 'none'}")
+    level = capacity_level(budget)
+    report.add("WARN" if level or budget.warnings else "OK", site + "/capacity",
+               f"{budget.summary()} parts_delta={delta} threshold={level}% pressure={','.join(budget.warnings) or 'none'}")
     if snap.retries:
         report.add("WARN", site + "/network", f"recovered_reads={snap.retries}")
     evidence = (f"active={receipt.active} main={receipt.head} files={len(snap.bodies)} "
                 f"slot={snap.pointer['snapshot']['slot']}")
+    if site in ("price", "relic"):
+        try:
+            freshness(site, snap, report)
+        except (KeyError, TypeError, ValueError, AttributeError):
+            report.add("WARN", site + "/age", "timestamp evidence unavailable")
     if receipt.current:
         report.add("OK", site + "/Git", evidence)
     else:
@@ -310,7 +362,24 @@ def main():
     return report.finish()
 
 
+def compare_identities(item, price, report):
+    # These producers have independent cadences. A new slug alone is not corruption.
+    rows = decode(item.bodies["wm-items.json"])["items"]
+    mapping = {row["slug"]: row["id"] for row in rows}
+    require(len(mapping) == len(rows) == len(set(mapping.values())), "Item identity collision")
+    ids = decode(price.bodies["meta/wm-identities.json"])["items"]
+    active = {slug: ids[slug] for slug, meta in decode(price.bodies["meta/items.json"])["items"].items()
+              if not meta.get("wm_deleted")}
+    require(len(active) == len(set(active.values())), "Price identity collision")
+    shared = active.keys() & mapping.keys()
+    conflicts = sum(active[key] != mapping[key] for key in shared)
+    drift = len(active.keys() ^ mapping.keys())
+    report.add("FAIL" if conflicts else "WARN" if drift else "OK", "item-price/identity",
+               f"shared={len(shared)} conflicting_ids={conflicts} unmatched_slugs={drift}")
+
+
 def audit(report):
+    observed = {}
     states = {}
     watched = {}
     api = Actions(time.monotonic() + 110)
@@ -357,6 +426,15 @@ def audit(report):
             continue
         delivery(site, snap, receipt, report)
         check_quality(site, snap, states, report)
+        if site in ("item", "price") and receipt.current:
+            observed[site] = snap
+    if len(observed) == 2:
+        try:
+            compare_identities(observed["item"], observed["price"], report)
+        except Exception as error:
+            report.error("item-price/identity", error)
+    elif {"item", "price"} <= set(edge.SITES):
+        report.add("WARN", "item-price/identity", "comparison deferred until both releases are verified")
 
 
 if __name__ == "__main__":

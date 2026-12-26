@@ -9,7 +9,7 @@ from urllib.request import Request
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 
-from verify_item_consumer_loader import RELEASE_GUARDS, SiteRedirects, read_url, verify
+from verify_item_consumer_loader import RELEASE_GUARDS, SiteRedirects, read_url, verify, verify_checkout
 
 
 ROOT = "https://item.wfspeed.run/"
@@ -174,13 +174,27 @@ class EmbeddedConsumerTests(unittest.TestCase):
             self.check(self.page.replace('select', 'openRelic'))
 
 
-@unittest.skipUnless(os.environ.get('ITEM_CHECKOUT'), 'optional real Item checkout')
+ITEM = Path(os.environ.get('ITEM_CHECKOUT') or Path(__file__).resolve().parents[3] / 'Ws-Web-item')
+
+
+@unittest.skipUnless(os.environ.get('ITEM_CHECKOUT') or ITEM.is_dir(), 'requires sibling Ws-Web-item or ITEM_CHECKOUT')
 class CheckoutTests(unittest.TestCase):
     def test_real_generated_entries_with_no_network(self):
-        base = Path(os.environ['ITEM_CHECKOUT'])
-        def read(url, root):
-            return (base / url.removeprefix(root).split('?')[0]).read_text(encoding='utf-8')
-        self.assertTrue(verify(ROOT, read))
+        with patch('verify_item_consumer_loader.build_opener', side_effect=AssertionError('network')):
+            self.assertTrue(verify_checkout(ITEM).startswith('inline sha256='))
+
+    def test_unreviewed_reader_or_installer_fails_even_if_both_pages_change(self):
+        pages = {name: (ITEM / name).read_text(encoding='utf-8') for name in ('index.html', 'item.html')}
+        for marker in ('window.installItemReleaseLoader = function () {\n', '  function loadArtifactLoader() {'):
+            for changed in (['index.html'], ['item.html'], list(pages)):
+                with self.subTest(marker=marker, changed=changed):
+                    def read(url, root):
+                        name = url.removeprefix(root)
+                        html = pages[name]
+                        self.assertEqual(html.count(marker), 1)
+                        return html.replace(marker, marker + '/* changed */') if name in changed else html
+                    with self.assertRaisesRegex(ValueError, 'unreviewed Item'):
+                        verify(ROOT, read)
 
 
 class ItemConsumerTransportTests(unittest.TestCase):

@@ -3,6 +3,8 @@
 import os
 import re
 import time
+import sys
+from pathlib import Path
 from hashlib import sha256
 from html.parser import HTMLParser
 from http.client import IncompleteRead
@@ -26,6 +28,10 @@ JAVASCRIPT_TYPES = {"application/javascript", "text/javascript", "application/x-
 # Add a pair before changing the loader contract, exercise ITEM_CHECKOUT and
 # keep the previous pair during deployment. No execution of network JavaScript.
 REVIEWED_INLINE = {
+    # Item 1503d9f: bounded gzip on the snapshot route only. The release
+    # length and SHA still cover the decoded bytes. Installer unchanged.
+    ("77b56d03181bdd17bcd35ad69e20db064b10ac42a08463a8e849aa04ef0ac529",
+     "a1ca1c17be8298fd40262bb7b898048353983a14e2550916f518a149438a4e4e"),
     # Item 06a5e07: the existing snapshot timeout and markup guard, paired
     # with the 20261221-read-health installer. Keep the previous pair for rollout.
     ("f7da3619e620e30688d4eec230644f13ce6cdc6527e0c99b019829ac0c9097b6",
@@ -216,8 +222,25 @@ def verify(root, read=read_url):
     return first
 
 
+def verify_checkout(directory):
+    """Exercise the production verifier against generated Item files, offline."""
+    base = Path(directory).resolve(strict=True)
+
+    def read(url, root):
+        path = (base / urlsplit(url).path.lstrip("/")).resolve(strict=True)
+        path.relative_to(base)
+        return path.read_text(encoding="utf-8")
+
+    return verify("https://item.wfspeed.run/", read)
+
+
 if __name__ == "__main__":
     try:
+        if len(sys.argv) == 3 and sys.argv[1] == "--checkout":
+            print("Local Item preflight:", verify_checkout(sys.argv[2]))
+            sys.exit(0)
+        if len(sys.argv) != 1:
+            raise SystemExit("usage: verify_item_consumer_loader.py [--checkout DIR]")
         verified = verify(os.environ["ITEM_SITE_ROOT"])
     except (OSError, ValueError, IncompleteRead) as error:
         raise SystemExit(f"{error}; refusing publication") from error

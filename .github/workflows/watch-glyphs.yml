@@ -6,12 +6,18 @@ on:
   workflow_dispatch:
     inputs:
       notify:
-        description: '对未提醒的新候选发送邮件，默认仅预览'
+        description: '按正式配置提醒，默认仅预览'
+        type: boolean
+        default: false
+
+      test_channel:
+        description: '仅测试 Issue 指派，不采集、不发 SMTP 邮件'
         type: boolean
         default: false
 
 permissions:
   contents: read
+  issues: write
 
 concurrency:
   group: assets-glyph-watch
@@ -19,11 +25,12 @@ concurrency:
 
 jobs:
   check:
-    if: github.ref == 'refs/heads/main'
+    if: github.repository == 'AdminRoc/Ws-Web-assets' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 8
     env:
-      MAIL_ENABLED: ${{ vars.GLYPH_MAIL_ENABLED == 'true' && (github.event_name == 'schedule' || inputs.notify) }}
+      MAIL_ENABLED: ${{ !inputs.test_channel && vars.GLYPH_MAIL_ENABLED == 'true' && (github.event_name == 'schedule' || inputs.notify) }}
+      ISSUE_ENABLED: ${{ !inputs.test_channel && vars.GLYPH_MAIL_ENABLED != 'true' && (github.event_name == 'schedule' || inputs.notify) }}
     steps:
       - uses: actions/checkout@v5
         with:
@@ -32,14 +39,26 @@ jobs:
           sparse-checkout: |
             /.github/scripts/glyph_watch.py
             /.github/scripts/glyph-known.txt
+            /.github/scripts/glyph_issues.py
+      - name: Verify notification channel only
+        if: inputs.test_channel
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -B .github/scripts/glyph_issues.py --test-channel
       - name: Inspect browse.wf and its export revision
+        if: ${{ !inputs.test_channel }}
         shell: bash
         run: |
-          if [[ "$MAIL_ENABLED" == true ]]; then
+          if [[ "$MAIL_ENABLED" == true || "$ISSUE_ENABLED" == true ]]; then
             python3 -B .github/scripts/glyph_watch.py --report "$RUNNER_TEMP/glyphs.json"
           else
             python3 -B .github/scripts/glyph_watch.py
           fi
+      - name: Report unseen glyph paths and verify assignment
+        if: env.ISSUE_ENABLED == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -B .github/scripts/glyph_issues.py "$RUNNER_TEMP/glyphs.json"
       - uses: actions/cache/restore@v4
         if: env.MAIL_ENABLED == 'true'
         with:

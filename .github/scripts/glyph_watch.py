@@ -77,7 +77,7 @@ def exclusions(html):
     match = re.search(r'const\s+exclude\s*=\s*\{([^{}]*)\}', html)
     if not match or not all(x in html for x in (FEED, BASE, SYMBOL, "item.icon in exclude")):
         raise ValueError("Review browse.wf glyph selection rules")
-    items = json.loads("{" + match[1].rstrip().removesuffix(",") + "}")
+    items = json.loads("{" + match[1].rstrip().removesuffix(",") + "}", object_pairs_hook=unique_fields)
     if not items or not all(k.startswith("/") and v is True for k, v in items.items()):
         raise ValueError("Invalid exclusion list")
     return set(items)

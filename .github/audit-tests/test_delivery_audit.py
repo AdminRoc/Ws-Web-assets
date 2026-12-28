@@ -227,6 +227,33 @@ class Runs(unittest.TestCase):
         self.api.get.side_effect = [{"workflow_runs": [self.run]}, {"jobs": [self.job], "total_count": total}]
         return j.latest(self.task, self.api, self.now)
 
+    def test_partial_publication_keeps_git_evidence_but_never_turns_green(self):
+        self.run["conclusion"] = self.job["conclusion"] = "failure"
+        self.job["steps"].extend([dict(name="提交并推送", conclusion="success"),
+                                  dict(name="Report incomplete Price capture", conclusion="failure")])
+        report = a.Report()
+        jobs = {"jobs":[self.job], "total_count":1}
+        page = {"workflow_runs":[self.run]}
+        self.api.get.side_effect = [page, jobs, jobs]
+        watched = {(42,2)}
+        state = j.latest(self.task, self.api, self.now, watched=watched, on_partial=report.partial)
+        self.assertEqual(state, (42, "partial", False, []))
+        self.assertFalse(watched)
+        self.assertTrue(report.failed)
+        self.assertEqual(len(report.lines), 1)
+        snap = SimpleNamespace(pointer={"data_revision":"42"})
+        receipt = SimpleNamespace(current=True)
+        a.reconcile("price", snap, receipt, {"fetch-snapshots":(42,False)}, {}, report, 0)
+        self.assertTrue(report.lines[0].startswith("FAIL fetch-snapshots"))
+        with self.assertRaises(j.PartialCapture):
+            self.check()
+        for step in self.job["steps"][:-1]:
+            step["conclusion"] = "skipped"
+            self.api.get.side_effect = [page,jobs]
+            with self.assertRaises(g.BrokenRelease):
+                j.latest(self.task, self.api, self.now, on_partial=report.partial)
+            step["conclusion"] = "success"
+
     def test_latest_attempt_only(self):
         self.assertEqual(self.check()[0], 42)
         self.assertIn("42/attempts/2/jobs", self.api.get.call_args.args[0])
@@ -482,6 +509,15 @@ class PipelineEvidence(unittest.TestCase):
                 "meta/items.json":raw({"items":{k:{} for k in ids}})})
             a.compare_identities(item, price, report)
             self.assertTrue(report.lines[-1].startswith(level))
+
+    def test_limits_follow_identity_even_after_rename(self):
+        item = SimpleNamespace(bodies={"wm-items.json":raw({"items":[dict(slug="a",id="stable",maxRank=5)]})})
+        price = SimpleNamespace(bodies={"meta/wm-identities.json":raw({"items":{"b":"stable"}}),
+            "meta/items.json":raw({"items":{"b":{"maxRank":7}}})})
+        report = a.Report()
+        a.compare_identities(item, price, report)
+        self.assertIn("different_limits=1",report.lines[0])
+        self.assertFalse(report.failed)
 
     def test_partial_is_failure_even_after_delivery(self):
         task = next(task for task in j.JOBS if task.workflow == "fetch-snapshots")

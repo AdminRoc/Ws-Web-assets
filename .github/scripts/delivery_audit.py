@@ -98,6 +98,13 @@ class Report:
     def __init__(self):
         self.lines = []
         self.failed = False
+        self.partial_failures = set()
+
+    def partial(self, label, error):
+        key = (label, str(error))
+        if key not in self.partial_failures:
+            self.error(label, error)
+            self.partial_failures.add(key)
 
     def add(self, status, label, message):
         self.failed |= status in ("FAIL", "UNKNOWN")
@@ -313,7 +320,8 @@ def reconcile(site, snap, receipt, states, watched, report, deadline):
         busy = False
         for task in tasks:
             attempts = watched.setdefault(task.workflow, set())
-            rid, status, running, _ = latest(task, api, datetime.now(timezone.utc), watched=attempts)
+            rid, status, running, _ = latest(task, api, datetime.now(timezone.utc), watched=attempts,
+                                              on_partial=report.partial)
             states[task.workflow] = (rid, running)
             busy |= running or bool(attempts)
             if attempts:
@@ -368,12 +376,23 @@ def compare_identities(item, price, report):
     mapping = {row["slug"]: row["id"] for row in rows}
     require(len(mapping) == len(rows) == len(set(mapping.values())), "Item identity collision")
     ids = decode(price.bodies["meta/wm-identities.json"])["items"]
-    active = {slug: ids[slug] for slug, meta in decode(price.bodies["meta/items.json"])["items"].items()
+    metadata = decode(price.bodies["meta/items.json"])["items"]
+    active = {slug: ids[slug] for slug, meta in metadata.items()
               if not meta.get("wm_deleted")}
     require(len(active) == len(set(active.values())), "Price identity collision")
     shared = active.keys() & mapping.keys()
     conflicts = sum(active[key] != mapping[key] for key in shared)
     drift = len(active.keys() ^ mapping.keys())
+    def limit(row):
+        value = row.get("maxRank")
+        require(value is None or (type(value) is int and value >= 0), "invalid rank limit")
+        return value or 0
+
+    limits = {uid: limit(metadata[slug]) for slug, uid in active.items()}
+    changed = [row["id"] for row in rows if row["id"] in limits and limit(row) != limits[row["id"]]]
+    if changed:
+        report.add("WARN", "item-price/rank", f"different_limits={len(changed)} "
+                   f"sample_ids={','.join(uid for uid in changed[:5] if re.fullmatch('[0-9a-f]{24}',uid))}")
     report.add("FAIL" if conflicts else "WARN" if drift else "OK", "item-price/identity",
                f"shared={len(shared)} conflicting_ids={conflicts} unmatched_slugs={drift}")
 
@@ -386,8 +405,11 @@ def audit(report):
     now = datetime.now(timezone.utc)
     for task in JOBS:
         try:
-            rid, status, pending, skips = latest(task, api, now, watched=watched.setdefault(task.workflow, set()))
+            rid, status, pending, skips = latest(task, api, now, watched=watched.setdefault(task.workflow, set()),
+                                                   on_partial=report.partial)
             states[task.workflow] = (rid, pending)
+            if status == "partial":
+                continue  # Already reported as FAIL. Still compare the published bytes.
             level = "WARN" if status == "retained-quotes" else "OK"
             report.add(level, task.workflow, f"run={rid} {status} newer_in_progress={pending} excluded={','.join(skips) or 'none'}")
         except Exception as error:

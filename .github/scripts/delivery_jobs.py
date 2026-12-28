@@ -99,6 +99,10 @@ def step_state(steps, names):
     return matches[0]
 
 
+class PartialCapture(BrokenRelease):
+    """Price published a real batch, but its coverage check reported gaps."""
+
+
 def attempt_result(task, run, jobs):
     selected = [j for j in jobs if j["name"] == task.name]
     if len(selected) != 1:
@@ -114,7 +118,7 @@ def attempt_result(task, run, jobs):
             if (bad == ["Report incomplete Price capture"] and
                     {"提交并推送", "Verify Price capture coverage",
                      "Verify and publish price raw release pointer"} <= ok):
-                raise BrokenRelease(f"Price run {run['id']} partial capture; publication verified; do not replay")
+                raise PartialCapture(f"Price run {run['id']} partial capture; publication verified; do not replay")
         raise BrokenRelease("most recent completed workflow failed")
     if job["conclusion"] == "skipped":
         return "guard"
@@ -136,7 +140,24 @@ def attempt_result(task, run, jobs):
     return "executed"
 
 
-def latest(task, api, now, *, watched=None):
+def latest(task, api, now, *, watched=None, on_partial=None):
+    def classify(run, jobs):
+        try:
+            return attempt_result(task, run, jobs)
+        except PartialCapture as error:
+            # Only the audit can retain a failed attempt for Git reconciliation.
+            # Without a failure sink, or without complete evidence, fail closed.
+            if on_partial is None:
+                raise
+            on_partial(task.workflow, error)
+            job = next(j for j in jobs if j["name"] == task.name)
+            steps = job["steps"]
+            if (run["conclusion"] != "failure" or job.get("conclusion") != "failure"
+                    or step_state(steps, ("Report incomplete Price capture",)) != "failure"
+                    or any(step_state(steps, names) != "success" for names in (*task.steps, ("提交并推送",)))):
+                raise
+            return "partial"
+
     prefix = "repos/AdminRoc/" + REPOS[task.site] + "/actions/"
     page = api.get(prefix + "workflows/" + task.workflow + ".yml/runs?branch=main&per_page=8&exclude_pull_requests=true")
     if watched is not None:
@@ -153,7 +174,7 @@ def latest(task, api, now, *, watched=None):
             result = api.get(prefix + f"runs/{rid}/attempts/{attempt}/jobs?per_page=100")
             if len(result["jobs"]) != result["total_count"]:
                 raise Unverified("incomplete publisher evidence")
-            attempt_result(task, run, result["jobs"])
+            classify(run, result["jobs"])
             watched.remove(key)
     pending = False
     skipped = []
@@ -180,7 +201,7 @@ def latest(task, api, now, *, watched=None):
         result = api.get(prefix + f"runs/{rid}/attempts/{attempt}/jobs?per_page=100")
         if len(result["jobs"]) != result["total_count"]:
             raise Unverified("incomplete job history")
-        status = attempt_result(task, run, result["jobs"])
+        status = classify(run, result["jobs"])
         if status in ("guard", "publish-only"):
             skipped.append(status)
             continue

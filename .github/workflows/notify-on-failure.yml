@@ -22,6 +22,7 @@ on:
       - Audit public data delivery
       - Watch scheduler receipts
       - Watch browse.wf glyphs
+      - Watch game titles
     types: [completed]
 
 permissions:
@@ -39,12 +40,15 @@ jobs:
             const run = context.payload.workflow_run;
             const audit = run.name === 'Audit public data delivery';
             const glyph = run.name === 'Watch browse.wf glyphs';
-            if (glyph && (run.event !== 'schedule' || run.head_branch !== 'main')) return;
+            const titles = run.name === 'Watch game titles';
+            if ((glyph || titles) && (run.event !== 'schedule' || run.head_branch !== 'main')) return;
             const watch = run.name === 'Watch scheduler receipts';
             if (audit && run.event !== 'workflow_run') return;
             if (watch && (run.event !== 'schedule' || run.head_branch !== 'main' || run.run_attempt !== 1)) return;
             const title = `⚠️ 定时任务失败：${run.name}`;
-            const body = glyph
+            const body = titles
+              ? `称号检查或提醒未完成。[查看失败步骤](${run.html_url})，核对配置、基线和指派状态，恢复后关闭此记录。`
+              : glyph
               ? `浮印检测或通知未完成。[查看失败步骤](${run.html_url})。核对来源、历史回执与指派，勿将失败当作无新增。恢复后请关闭本条故障记录。`
               : watch
               ? `独立派发监督未通过。[检查运行摘要](${run.html_url})，区分连续缺少自动派发、排队阻塞和取证失败。不能据此断言 Cloudflare 停机。先查自然调度记录、队列和发布回执，勿直接重派或写入数据。`
@@ -63,10 +67,10 @@ jobs:
               state: 'open', labels: 'ci-failure', per_page: 100,
             });
             const hit = existing.data.find(i => i.title === title);
-            if ((watch || glyph) && !hit && existing.data.length === 100) {
+            if ((watch || glyph || titles) && !hit && existing.data.length === 100) {
               throw new Error('Incomplete alert inventory. Refusing to create a duplicate.');
             }
-            if ((audit || watch || glyph) && hit) return; // One open incident, no repeat notifications.
+            if ((audit || watch || glyph || titles) && hit) return; // One open incident, no repeat notifications.
             if (hit) {
               await github.rest.issues.createComment({
                 owner: context.repo.owner, repo: context.repo.repo,
@@ -76,6 +80,6 @@ jobs:
               await github.rest.issues.create({
                 owner: context.repo.owner, repo: context.repo.repo,
                 title, body, labels: ['ci-failure'],
-                ...(glyph ? {assignees: [context.repo.owner]} : {}),
+                ...((glyph || titles) ? {assignees: [context.repo.owner]} : {}),
               });
             }

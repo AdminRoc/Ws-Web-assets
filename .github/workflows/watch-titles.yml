@@ -1,0 +1,54 @@
+name: Watch game titles
+
+on:
+  schedule:
+    - cron: '37 1 * * *'
+  workflow_dispatch:
+    inputs:
+      notify:
+        description: '指派新增称号提醒，默认仅检查'
+        type: boolean
+        default: false
+      test_channel:
+        description: '仅验证称号 Issue 通知与指派，不检查新增'
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+  issues: write
+
+concurrency:
+  group: assets-title-watch
+  cancel-in-progress: false
+
+jobs:
+  check:
+    if: github.repository == 'AdminRoc/Ws-Web-assets' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /.github/scripts/title_watch.py
+            /.github/scripts/title-known.txt
+            /.github/scripts/glyph_issues.py
+            /.github/scripts/glyph_watch.py
+      - name: Verify notification channel only
+        if: inputs.test_channel
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -B .github/scripts/title_watch.py --test-channel
+      - name: Compare game titles
+        if: ${{ !inputs.test_channel }}
+        env:
+          TITLE_CATALOG_URL: ${{ secrets.TITLE_CATALOG_URL }}
+        run: python3 -B .github/scripts/title_watch.py --report "$RUNNER_TEMP/titles.json"
+      - name: Report new titles and verify assignment
+        if: ${{ !inputs.test_channel && (github.event_name == 'schedule' || inputs.notify) }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -B .github/scripts/title_watch.py --notify "$RUNNER_TEMP/titles.json"

@@ -43,17 +43,17 @@ def fingerprint(value):
     return hashlib.sha256(value.encode("utf8")).hexdigest()
 
 
-def marker(keys):
+def marker(keys, prefix=MARK):
     payload = " ".join(sorted(keys))
-    return MARK + fingerprint(payload) + " " + payload + " -->"
+    return prefix + fingerprint(payload) + " " + payload + " -->"
 
 
-def receipt(body):
-    line = next((s for s in body.splitlines() if s.startswith(MARK)), "")
+def receipt(body, prefix=MARK):
+    line = next((s for s in body.splitlines() if s.startswith(prefix)), "")
     keys = line.split()[3:-1]
     if (not 1 <= len(keys) <= 100 or any(not re.fullmatch("[a-f0-9]{64}", k) for k in keys)
-            or len(set(keys)) != len(keys) or line != marker(keys) or body.count(MARK) != 1):
-        raise ValueError("Damaged glyph receipt. Restore the original marker before continuing.")
+            or len(set(keys)) != len(keys) or line != marker(keys, prefix) or body.count(prefix) != 1):
+        raise ValueError("Damaged notification receipt. Restore the original marker before continuing.")
     return set(keys)
 
 
@@ -79,10 +79,10 @@ def assigned(issue):
     return any(user["login"].casefold() == OWNER.casefold() for user in issue["assignees"])
 
 
-def confirm(number, expected):
+def confirm(number, expected, prefix=MARK):
     route = f"/{int(number)}"
     row, _ = api(route)
-    identity_ok = receipt(row["body"]) == expected if expected else row["title"] == TEST
+    identity_ok = receipt(row["body"], prefix) == expected if expected else row["title"] == TEST
     if row["user"]["login"] != BOT or not identity_ok:
         raise ValueError("Unexpected notification identity")
     if not assigned(row):
@@ -93,9 +93,9 @@ def confirm(number, expected):
     print(f"Verified issue #{number} and assignment")
 
 
-def create(title, body, keys):
+def create(title, body, keys, prefix=MARK):
     row, _ = api("", {"title": title, "body": body, "assignees": [OWNER]})
-    confirm(row["number"], keys)
+    confirm(row["number"], keys, prefix)
 
 
 def literal(value):
@@ -127,6 +127,21 @@ def image_link(icon, images):
     return None
 
 
+def remove_reported(pending, title=TITLE, prefix=MARK):
+    repairs = []
+    for row in history():
+        body = row["body"] or ""
+        if not row["title"].startswith(title) and prefix not in body:
+            continue
+        keys = receipt(body, prefix)
+        if keys.intersection(pending) and row["state"] == "open" and not assigned(row):
+            repairs.append((row["number"], keys))
+        for key in keys:
+            pending.pop(key, None)
+    for number, keys in repairs:
+        confirm(number, keys, prefix)
+
+
 def publish(report):
     revision = report["revision"]
     found = report["found"]
@@ -136,18 +151,7 @@ def publish(report):
     if not pending:
         print("No candidates. No notification needed.")
         return
-    repairs = []
-    for row in history():
-        body = row["body"] or ""
-        if not row["title"].startswith(TITLE) and MARK not in body:
-            continue
-        keys = receipt(body)
-        if keys.intersection(pending) and row["state"] == "open" and not assigned(row):
-            repairs.append((row["number"], keys))
-        for key in keys:
-            pending.pop(key, None)
-    for number, keys in repairs:
-        confirm(number, keys)
+    remove_reported(pending)
     if not pending:
         print("All candidates already reported.")
         return

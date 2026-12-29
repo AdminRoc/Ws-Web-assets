@@ -166,7 +166,8 @@ def publish(report):
             lines.append(f'<a href="{link}"><img src="{link}" width="80" alt="浮印"></a>\n')
         if item["origin"] not in ("页面", "上游", "双方"):
             raise ValueError("Invalid glyph origin")
-        lines.extend([f"**{item['origin']}** · " + chr(96) + literal(item.get("label") or item["key"]) + chr(96),
+        origin = "两源均收录此路径" if item["origin"] == "双方" else item["origin"]
+        lines.extend([f"**{origin}** · " + chr(96) + literal(item.get("label") or item["key"]) + chr(96),
                       "", "    " + literal(path), "    " + literal(item["icon"]), ""])
     body = "\n".join(lines + [marker(pending)])
     if len(body.encode()) > 65000:

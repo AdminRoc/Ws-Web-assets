@@ -62,6 +62,15 @@ def price_quality(snapshot, run_id):
 def relic_quality(bodies):
     prices, summary, categories = [decode(bodies[k]) for k in quotes.QUOTE_FILES]
     quotes.validate_quotes(prices, summary, categories)
+    end = datetime.fromisoformat(prices["generated"].replace("Z", "+00:00"))
+    for slug, row in prices["items"].items():
+        history = row["history"]
+        stamps = [datetime.fromisoformat(h["time"].replace("Z", "+00:00")) for h in history]
+        require(stamps == sorted(set(stamps)) and stamps[-1] <= end
+                and (end - stamps[0]).total_seconds() < 72 * 3600
+                and type(row.get("sample_count")) is int and row["sample_count"] == len(stamps)
+                and row.get("three_day_avg") == round(sum(h["price"] for h in history) / len(stamps), 2),
+                "Relic history mismatch: " + slug)
     rows = [r["urlName"] for r in decode(bodies["reward-items.json"]) if r.get("urlName")]
     observations = prices.get("observations")
     require(rows and len(rows) == len(set(rows)) and isinstance(observations, dict)

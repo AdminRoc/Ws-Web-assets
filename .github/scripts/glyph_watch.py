@@ -125,6 +125,12 @@ def scan():
     raw = f"https://raw.githubusercontent.com/{REPO}/{revision}/"
     upstream = definitions(fetch(raw + "ExportFlavour.json"))
     known = baseline()
+    shared = page.keys() & upstream.keys()
+    conflicts = sorted(path for path in shared if page[path] != upstream[path])
+    print(f"Shared paths: {len(shared)}, identical definitions: {len(shared)-len(conflicts)}")
+    for path in conflicts[:20]:
+        fields = [key for key in ("name", "icon", "base") if page[path].get(key) != upstream[path].get(key)]
+        print("Definition mismatch:", json.dumps(path), fields or ["metadata"])
     found = detect(known, page, upstream, excluded)
     print(f"browse.wf {len(page)} | export {len(upstream)} @ {revision} | reviewed {len(known)} | candidates {len(found)}")
     if found:
@@ -143,7 +149,8 @@ def digest(report, pending):
              "上游候选可能尚未出现在页面缓存中。同图、改名和替换请先人工核实。"]
     for path in sorted(pending):
         row = report["found"][path]
-        lines.extend(["", f"【{row['origin']}】{row.get('label', row['key'])}", path, row["icon"]])
+        origin = "两源均收录此路径" if row["origin"] == "双方" else row["origin"]
+        lines.extend(["", f"【{origin}】{row.get('label', row['key'])}", path, row["icon"]])
     lines.extend(["", "录入步骤见 Item 的 docs/item-glyphs-g2.md。处理后请同步 Assets 检测基线。"])
     return "\n".join(lines)
 

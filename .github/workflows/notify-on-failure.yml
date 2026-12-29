@@ -66,8 +66,18 @@ jobs:
               owner: context.repo.owner, repo: context.repo.repo,
               state: 'open', labels: 'ci-failure', per_page: 100,
             });
-            const hit = existing.data.find(i => i.title === title);
-            if ((watch || glyph || titles) && !hit && existing.data.length === 100) {
+            const hit = existing.data.find(i => !i.pull_request && i.title === title);
+            async function ensureAssigned(issue) {
+              if (!(glyph || titles)) return;
+              const owner = context.repo.owner;
+              const assigned = row => row.assignees?.some(a => a.login.toLowerCase() === owner.toLowerCase());
+              if (assigned(issue)) return;
+              const args = {owner, repo: context.repo.repo, issue_number: issue.number};
+              await github.rest.issues.addAssignees({...args, assignees:[owner]});
+              if (!assigned((await github.rest.issues.get(args)).data)) throw new Error('Assignment not confirmed');
+            }
+            if (hit) await ensureAssigned(hit);
+            if (!hit && existing.data.length === 100) {
               throw new Error('Incomplete alert inventory. Refusing to create a duplicate.');
             }
             if ((audit || watch || glyph || titles) && hit) return; // One open incident, no repeat notifications.
@@ -77,9 +87,10 @@ jobs:
                 issue_number: hit.number, body,
               });
             } else {
-              await github.rest.issues.create({
+              const created = await github.rest.issues.create({
                 owner: context.repo.owner, repo: context.repo.repo,
                 title, body, labels: ['ci-failure'],
                 ...((glyph || titles) ? {assignees: [context.repo.owner]} : {}),
               });
+              await ensureAssigned(created.data);
             }

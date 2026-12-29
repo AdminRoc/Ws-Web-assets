@@ -81,4 +81,3 @@ class TestTitles(unittest.TestCase):
         receipts[0]["body"] = "damaged"
         with self.assertRaises(ValueError):
             titles.test_channel()
-

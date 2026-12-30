@@ -265,8 +265,11 @@ def network_health(report, events):
 
 def read_live(site):
     deadline = time.monotonic() + 95
+    timed_out = set()
+    recovered = set()
+    rescue = False
 
-    def fetch(url, label, timeout):
+    def attempt(url, label, timeout):
         remaining = deadline - time.monotonic()
         if remaining <= 0:
             raise Unverified("site read time budget")
@@ -289,7 +292,38 @@ def read_live(site):
             raise Unverified("expected snapshot data, received markup")
         return body
 
+    def fetch(url, label, timeout):
+        nonlocal rescue
+        try:
+            body = attempt(url, label, timeout)
+        except HTTPError as exc:
+            # The pinned reader retries two different reads once each. Only
+            # supplement an exhausted budget after BOTH retries succeeded.
+            h = exc.headers or {}
+            span = re.fullmatch(r"start=(\d+) count=(\d+)", label)
+            part, ms = h.get("X-WFS-Failed-Part", ""), h.get("X-WFS-Read-Ms", "")
+            if (not span or exc.code != 503 or h.get("Retry-After") is not None
+                    or h.get("X-WFS-Stage") != "chunk-read"
+                    or not re.fullmatch(r"[0-9]{1,2}", part)
+                    or not re.fullmatch(r"[0-9]{5,6}", ms) or int(ms) < 14500
+                    or int(part) not in range(int(span[1]), int(span[1])+int(span[2]))
+                    or url in timed_out):
+                raise
+            timed_out.add(url)
+            if rescue or len(recovered) != 2 or deadline - time.monotonic() < 22:
+                raise
+            rescue = True
+            exc.close()
+            print(f"  {label} KV timeout after two recovered reads; final same-range check", flush=True)
+            time.sleep(4)
+            return attempt(url, label, timeout)
+        if url in timed_out:
+            recovered.add(url)
+        return body
+
     result = edge.read_snapshot(site, True, fetch)
+    if rescue:
+        result = result._replace(retries=result.retries + 1)
     if time.monotonic() > deadline:
         raise Unverified("site read time budget")
     return result

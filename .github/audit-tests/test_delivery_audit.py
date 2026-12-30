@@ -491,6 +491,54 @@ class TransportHealth(unittest.TestCase):
             a._incidents.reset(token)
 
 
+class KVRecovery(unittest.TestCase):
+    def simulate(self, case):
+        parts = [b"{}", b"1", b"2", b"3"]
+        names = ["item-release.json", "x", "y", "z"]
+        files = {name: dict(start=i, count=1, sha256=hashlib.sha256(parts[i]).hexdigest())
+                 for i, name in enumerate(names)}
+        ptr = dict(schema_version=1, generation="1", assets_revision="a"*40,
+                   source_repository="Ws-Web", assets_release_path="data/item/item-release.json",
+                   snapshot=dict(slot="b", files=files))
+        calls, events = {}, []
+
+        def read(url, label, timeout):
+            if label == "pointer":
+                if calls and case == "switch":
+                    ptr["generation"] = "2"
+                return raw(ptr)
+            i = int(label.split()[0].split("=")[1])
+            urls = calls.setdefault(i, [])
+            urls.append(url)
+            self.assertEqual(len(set(urls)), 1)
+            if (len(urls)==1 and (i<3 or case=="fourth")) or (i==2 and case=="persistent"):
+                h = {"X-WFS-Stage":"chunk-read", "X-WFS-Failed-Part":str(i), "X-WFS-Read-Ms":"15001"}
+                if i == 2 and case == "backoff":
+                    h["Retry-After"] = "30"
+                raise a.HTTPError(url, 503, "", h, None)
+            return b"bad" if i == 2 and case == "corrupt" else parts[i]
+
+        token = a._incidents.set(events)
+        try:
+            with patch.object(a.edge, "read", read), patch.object(time, "sleep"), \
+                    patch.object(a.edge, "inventory", return_value=dict(zip(names,map(len,parts)))):
+                result = a.read_live("item")
+        finally:
+            a._incidents.reset(token)
+            self.assertTrue(all(len(v)<=2 for v in calls.values()))
+        self.assertEqual(len(events), 3)
+        self.assertEqual(result.retries, 3)
+        self.assertEqual(result.bodies, dict(zip(names,parts)))
+
+    def test_three_slow_ranges(self):
+        self.simulate("recover")
+        for case, error in [("persistent",a.HTTPError), ("backoff",a.HTTPError),
+                            ("corrupt",ValueError), ("switch",a.edge.PointerChanged),
+                            ("fourth",a.HTTPError)]:
+            with self.subTest(case=case), self.assertRaises(error):
+                self.simulate(case)
+
+
 class PipelineEvidence(unittest.TestCase):
     def test_capacity_and_clocks(self):
         for percent, threshold in [(74,0),(75,75),(84,75),(85,85),(94,85),(95,95)]:

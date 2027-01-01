@@ -46,7 +46,7 @@ jobs:
         uses: actions/checkout@v5
         with:
           repository: AdminRoc/Ws-Web-price-data
-          ref: f1b794e358d2bab83f53020d3dbf644a055d6a7a
+          ref: 8097c363cbb47526d509d74582daf7806d5791e1
           persist-credentials: false
           path: _price
           sparse-checkout-cone-mode: false

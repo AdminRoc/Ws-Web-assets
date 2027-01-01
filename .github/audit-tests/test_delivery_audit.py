@@ -378,16 +378,22 @@ class Runs(unittest.TestCase):
 
 
 class Capture(unittest.TestCase):
-    def fixture(self, partial=False):
+    def fixture(self, partial=False, isolated=False):
         stamp = "2026-12-16T09:00:00Z"
         batch = dict(time=stamp, batch_id="github:42", captured_items=1, planned_items=2 if partial else 1,
                      error_items=0, items={"a": dict(avg=None, count=0, used=0, special=True, total=0)})
+        if isolated:
+            metric = dict(avg=12, count=1, used=1)
+            batch["items"]["a"] = dict(metric, total=1, max_rank=5, rank_excluded=1,
+                                      avg_max=metric, avg_zero=dict(avg=None, count=0, used=0))
         batch["sample_sha256"] = a.price.sample_digest(batch)
         day = "2026-12-16"
         current = lambda **kw: raw(dict(data_revision="42", **kw))
         snap = current(date=day, generated=stamp, batches=[batch])
         ids = {"a": "u", "b": "v"} if partial else {"a": "u"}
         catalog = {k: {} for k in ids}
+        if isolated:
+            catalog["a"]["maxRank"] = 5
         catalog["formerly"] = {"wm_deleted": True}
         files = {
             "release-manifest.json": current(today=day),
@@ -406,6 +412,15 @@ class Capture(unittest.TestCase):
         self.assertIn("1/1", a.price_quality(self.fixture(), 42))
         with self.assertRaisesRegex(g.BrokenRelease, "partial capture"):
             a.price_quality(self.fixture(True), 42)
+
+    def test_rank_isolation_warns_only_after_complete_bound_sample(self):
+        for partial, run_id in [(False,42), (True,42), (False,41)]:
+            report = a.Report()
+            a.check_quality("price", self.fixture(partial, isolated=True),
+                            {"fetch-snapshots": (run_id, False)}, report)
+            self.assertEqual(report.failed, partial or run_id != 42)
+            self.assertEqual(any("WARN price/rank-isolation items=1 excluded_orders=1" in line
+                                 for line in report.lines), not report.failed)
 
     def test_run_id_and_view_identity(self):
         snap = self.fixture()

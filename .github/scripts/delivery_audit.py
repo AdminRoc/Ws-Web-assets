@@ -27,7 +27,7 @@ def decode(raw):
     return json.loads(raw, object_pairs_hook=edge.unique_object)
 
 
-def price_quality(snapshot, run_id):
+def price_quality(snapshot, run_id, report=None):
     bodies = snapshot.bodies
     revision = snapshot.pointer["data_revision"]
     require(re.fullmatch("[1-9][0-9]*", revision), "Price revision")
@@ -56,6 +56,9 @@ def price_quality(snapshot, run_id):
     require(coverage.complete, "Price partial capture " + counts)
     if run_id is not None:
         require(str(run_id) == revision, "Price committed sample differs from the producer attempt")
+    if report is not None and coverage.isolated_items:
+        report.add("WARN", "price/rank-isolation",
+                   f"items={coverage.isolated_items} excluded_orders={coverage.excluded_orders} revision={revision}")
     return counts
 
 
@@ -394,7 +397,7 @@ def check_quality(site, snap, states, report, *, final=True):
     try:
         if site == "price":
             run = states.get("fetch-snapshots", (None, False))
-            counts = price_quality(snap, run[0] if final else None)
+            counts = price_quality(snap, run[0] if final else None, report)
             report.add("OK", site + "/capture", counts)
         elif site == "relic":
             results = relic_quality(snap.bodies)

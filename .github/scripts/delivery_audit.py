@@ -82,6 +82,9 @@ def relic_quality(bodies):
     for key, observation in observations.items():
         state = observation["state"]
         outcomes[state] += 1
+        if "rankExcluded" in observation:
+            outcomes["isolated"] += 1
+            outcomes["excluded"] += observation["rankExcluded"]
         row = prices["items"].get(key)
         if state == "sampled":
             require(row and row.get("sampleState") == state and row.get("sampledAt") == observation["observedAt"],
@@ -378,7 +381,7 @@ def reconcile(site, snap, receipt, states, watched, report, deadline):
             if attempts:
                 report.add("INFO", task.workflow, f"waiting for run/attempt {sorted(attempts)}")
             if status == "retained-quotes":
-                report.add("WARN", task.workflow, f"run={rid} retained-quotes")
+                report.add("FAIL", task.workflow, f"run={rid} retained-quotes")
         if busy:
             continue
         if time.monotonic() >= api.deadline:
@@ -401,7 +404,10 @@ def check_quality(site, snap, states, report, *, final=True):
             report.add("OK", site + "/capture", counts)
         elif site == "relic":
             results = relic_quality(snap.bodies)
-            report.add("WARN" if results["error"] else "OK", site + "/quotes",
+            if results["isolated"]:
+                report.add("WARN", "relic/rank-isolation",
+                           f"items={results['isolated']} excluded_orders={results['excluded']}")
+            report.add("FAIL" if results["error"] else "OK", site + "/quotes",
                        f"sampled={results['sampled']} insufficient={results['insufficient-orders']} errors={results['error']}")
         else:
             report.add("OK", site + "/catalog", item_quality(snap.bodies))
@@ -461,7 +467,7 @@ def audit(report):
             states[task.workflow] = (rid, pending)
             if status == "partial":
                 continue  # Already reported as FAIL. Still compare the published bytes.
-            level = "WARN" if status == "retained-quotes" else "OK"
+            level = "FAIL" if status == "retained-quotes" else "OK"
             report.add(level, task.workflow, f"run={rid} {status} newer_in_progress={pending} excluded={','.join(skips) or 'none'}")
         except Exception as error:
             report.error(task.workflow, error)

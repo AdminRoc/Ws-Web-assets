@@ -58,7 +58,7 @@ jobs:
         uses: actions/checkout@v5
         with:
           repository: AdminRoc/Ws-Web-relic-data
-          ref: e38a7f299a55f50d0f8e8aa60caf332d9e6794ef
+          ref: b27177f6909cc112bede4642dfb3560ef2e9aa5c
           persist-credentials: false
           path: _relic
           sparse-checkout-cone-mode: false

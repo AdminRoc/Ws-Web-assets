@@ -430,6 +430,36 @@ class Capture(unittest.TestCase):
         with self.assertRaises(g.BrokenRelease):
             a.price_quality(snap, 42)
 
+    def test_relic_restored_group_reports_failure_even_with_valid_prior_bytes(self):
+        task = next(t for t in j.JOBS if t.workflow == "update-data")
+        report = a.Report()
+        with patch.object(a, "JOBS", (task,)), patch.object(a.edge, "SITES", ()), \
+                patch.object(a, "latest", return_value=(42, "retained-quotes", False, [])):
+            a.audit(report)
+        self.assertTrue(report.failed)
+        self.assertTrue(any(line.startswith("FAIL update-data run=42 retained-quotes") for line in report.lines))
+
+    def test_relic_isolation_warning_does_not_mask_a_true_error(self):
+        cats = {"mod":"other","part":"other"}
+        stamp = "2027-01-01T04:00:00Z"
+        for state in ("insufficient-orders", "error"):
+            quotes = dict(generated=stamp, categoriesSha256=a.quotes.category_digest(cats),
+                          items={"mod":dict(name="Mod",history=[dict(price=10,time=stamp)],
+                                            recent_avg=10, three_day_avg=10, sample_count=1,
+                                            sampledAt=stamp, sampleState="sampled")},
+                          observations={"mod":dict(state="sampled", observedAt=stamp, rankExcluded=1),
+                                        "part":dict(state=state, observedAt=stamp)})
+            bodies = {"prices.json":raw(quotes), "prices-summary.json":raw(a.quotes.summarize_quotes(quotes)),
+                      "item-categories.json":raw(cats), "reward-items.json":raw([dict(urlName=k) for k in cats])}
+            report = a.Report()
+            a.check_quality("relic", SimpleNamespace(bodies=bodies), {}, report)
+            self.assertEqual(report.failed, state == "error")
+            self.assertIn("WARN relic/rank-isolation items=1 excluded_orders=1", report.lines)
+            quotes["observations"]["mod"]["rankExcluded"] = True
+            bodies.update({"prices.json":raw(quotes), "prices-summary.json":raw(a.quotes.summarize_quotes(quotes))})
+            with self.assertRaises(RuntimeError):
+                a.relic_quality(bodies)
+
     def test_relic_missing_observations_and_all_errors(self):
         def group(states):
             cats = {"a":"x","b":"y"}

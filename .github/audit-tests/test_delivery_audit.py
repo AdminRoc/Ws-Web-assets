@@ -530,6 +530,21 @@ class KVRecovery(unittest.TestCase):
         self.assertEqual(result.retries, 3)
         self.assertEqual(result.bodies, dict(zip(names,parts)))
 
+    def test_no_retry_when_slow_read_cannot_fit(self):
+        clock = [0]
+        def snapshot(site, full, fetch):
+            with self.assertRaises(a.HTTPError):
+                fetch("same", "start=1 count=1", 30)
+            clock[0] = 80
+            fetch("same", "start=1 count=1", 30)
+        headers = {"X-WFS-Stage":"chunk-read", "X-WFS-Failed-Part":"1", "X-WFS-Read-Ms":"15000"}
+        with patch.object(a.time, "monotonic", side_effect=lambda: clock[0]), \
+             patch.object(a.edge, "read_snapshot", snapshot), \
+             patch.object(a.edge, "read", side_effect=a.HTTPError("same",503,"",headers,None)) as read:
+            with self.assertRaises(a.Unverified):
+                a.read_live("item")
+            self.assertEqual(read.call_count, 1)
+
     def test_three_slow_ranges(self):
         self.simulate("recover")
         for case, error in [("persistent",a.HTTPError), ("backoff",a.HTTPError),

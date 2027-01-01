@@ -250,7 +250,7 @@ def network_health(report, events):
         return
     counts = Counter(events)
     report.add("FAIL" if len(events) >= 2 else "WARN", "transport",
-               "first failures and failed retries " + str(dict(counts)))
+               "failed attempts (including recovered reads; see site outcomes) " + str(dict(counts)))
     if os.getenv("GITHUB_ACTIONS") != "true" or not os.getenv("GITHUB_OUTPUT"):
         return
     with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf8") as output:
@@ -294,6 +294,10 @@ def read_live(site):
 
     def fetch(url, label, timeout):
         nonlocal rescue
+        # The pinned client has already backed off. Do not start another slow
+        # read when the remaining site budget cannot cover one KV timeout.
+        if url in timed_out and deadline - time.monotonic() < 16:
+            raise Unverified("insufficient budget for KV timeout recovery")
         try:
             body = attempt(url, label, timeout)
         except HTTPError as exc:
@@ -310,6 +314,7 @@ def read_live(site):
                     or url in timed_out):
                 raise
             timed_out.add(url)
+            print(f"  {site} {label} KV timeout part={part} elapsed_ms={ms}", flush=True)
             if rescue or len(recovered) != 2 or deadline - time.monotonic() < 22:
                 raise
             rescue = True

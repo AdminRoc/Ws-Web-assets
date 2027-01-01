@@ -95,15 +95,24 @@ def separated(now, stamp):
     return timedelta(minutes=30) <= now - moment(stamp) <= timedelta(hours=3)
 
 
-def previous_vote(get, now, current, state):
+def previous_vote(get, now, current, state, sources):
     page = get(listing(ASSETS, SELF, "schedule", now))
     rows = checked_rows(page, SELF, "schedule", now)
     if not rows or rows[0]["id"] != current or len(rows) < 2:
         return False
     prior = rows[1]
     if (prior["run_attempt"] != 1 or prior["status"] != "completed"
-            or prior["conclusion"] not in ("success", "failure") or not separated(now, prior["created_at"])):
+            or prior["conclusion"] not in ("success", "failure")):
         return False
+    created = moment(prior["created_at"])
+    extended = not separated(now, prior["created_at"])
+    if extended:
+        # A sparse pair can prove continuous silence only with complete histories.
+        if state != "gap" or not timedelta(hours=3) < now-created <= timedelta(hours=12):
+            return False
+        if any(moment(row["created_at"]) >= created for page in sources
+               for row in page["workflow_runs"]):
+            return False
     rid = prior["id"]
     page = get(f"{ASSETS}/actions/runs/{rid}/attempts/1/jobs?per_page=100")
     if type(page["total_count"]) is not int or page["total_count"] != len(page["jobs"]):
@@ -114,13 +123,18 @@ def previous_vote(get, now, current, state):
     votes = [step for step in jobs[0]["steps"]
              if step["name"] in MARKERS.values() and step["conclusion"] == "success"]
     return (len(votes) == 1 and votes[0]["name"] == MARKERS[state]
-            and separated(now, votes[0]["completed_at"]))
+            and created <= moment(votes[0]["completed_at"]) <= now-timedelta(minutes=30)
+            and (not extended or moment(votes[0]["completed_at"]) <= created + timedelta(minutes=30))
+            and (extended or separated(now, votes[0]["completed_at"])))
 
 
 def assess(get, now, event, current, attempt):
     try:
-        signals = [signal(get(listing(repo, file, "workflow_dispatch", now)), file, now)
-                   for repo, file in SOURCES]
+        sources, signals = [], []
+        for repo, file in SOURCES:
+            page = get(listing(repo, file, "workflow_dispatch", now))
+            signals.append(signal(page, file, now))
+            sources.append(page)
         recent = sum(fresh for fresh, _ in signals)
         if recent:
             return ("ok" if recent == len(SOURCES) else "partial"), False
@@ -133,7 +147,7 @@ def assess(get, now, event, current, attempt):
     if event != "schedule" or attempt != 1:
         return state, False
     try:
-        return state, previous_vote(get, now, current, state)
+        return state, previous_vote(get, now, current, state, sources)
     except (ValueError, KeyError, TypeError, AttributeError, RuntimeError) as exc:
         print("Could not confirm consecutive observations:", type(exc).__name__)
         return "unavailable", False

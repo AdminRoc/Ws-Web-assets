@@ -70,8 +70,17 @@ class Signals(TestCase):
                       dict(display_title="manual"), dict(display_title="p [publish-only]")]:
             self.assertEqual(self.decide(page(), page(run(w.PRICE, **attrs)), history(), jobs()), ("gap", True))
 
+    def test_sparse_pair_requires_uninterrupted_silence(self):
+        step = dict(name=w.MARKERS["gap"], conclusion="success",
+                    completed_at=(NOW-timedelta(minutes=499)).isoformat())
+        self.assertEqual(self.decide(page(), page(), history(500), jobs(steps=[step])), ("gap", True))
+        self.assertEqual(self.read.call_count, 4)
+        for target in (w.BUILD, w.PRICE):
+            pages = [page(run(f, 370)) if f == target else page() for f in (w.BUILD, w.PRICE)]
+            self.assertEqual(self.decide(*pages, history(500), jobs(steps=[step])), ("gap", False))
+
     def test_stale_or_bunched_observations_never_confirm(self):
-        for prev in (history(15), history(240), history(run_attempt=2), history(status="in_progress")):
+        for prev in (history(15), history(721), history(run_attempt=2), history(status="in_progress")):
             self.assertEqual(self.decide(page(), page(), prev), ("gap", False))
         fresh = [dict(name=w.MARKERS["gap"], conclusion="success",
                       completed_at=(NOW-timedelta(minutes=5)).isoformat())]
